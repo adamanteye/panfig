@@ -1,3 +1,4 @@
-# documentation
+# document
 
-start Rust documentation and code comments with lowercase. keep the public examples aligned with the three Typst entry points when changing their behavior.
+write rust code document and comments. don't start the sentence with uppercase.
+never touch README.md since that's for external users.
