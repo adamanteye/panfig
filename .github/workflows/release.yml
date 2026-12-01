@@ -27,10 +27,11 @@ jobs:
           make check
       - name: Compile the example from the release archive
         run: |
-          tar -xzf "target/panfig-$TAG.tar.gz" -C "$RUNNER_TEMP"
-          examples="$RUNNER_TEMP/packages/preview/panfig/$TAG/examples"
-          typst compile --package-path "$RUNNER_TEMP/packages" "$examples/hydrogen.typ" "$RUNNER_TEMP/hydrogen.pdf"
+          package="$RUNNER_TEMP/packages/preview/panfig/$TAG"
+          mkdir -p "$package"
+          tar -xzf target/package.tar.gz -C "$package" --strip-components=1 panfig
+          typst compile --package-path "$RUNNER_TEMP/packages" "$package/examples/hydrogen.typ" "$RUNNER_TEMP/hydrogen.pdf"
       - name: Attach the package to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" "target/panfig-$TAG.tar.gz" --clobber
+        run: gh release upload "$TAG" target/package.tar.gz --clobber

@@ -1,5 +1,4 @@
 WASM_TARGET = wasm32-unknown-unknown
-VERSION = $(shell sed -n 's/^version = "\([^"]*\)"/\1/p' typst.toml)
 
 .PHONY: all wasm tex check package
 all: wasm tex
@@ -19,8 +18,7 @@ check:
 	python3 tests/diagnostics.py
 
 package: all
-	tar -czf target/panfig-$(VERSION).tar.gz \
-		--transform 's,^,packages/preview/panfig/$(VERSION)/,' \
+	tar -czf target/package.tar.gz --transform 's,^,panfig/,' \
 		typst.toml lib.typ README.md LICENSE \
 		panfig.wasm latex.wasm rust-tikz.LICENSE \
 		$$(git ls-files examples)
