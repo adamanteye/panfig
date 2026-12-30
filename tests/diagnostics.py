@@ -53,11 +53,19 @@ def main():
         assert {ROOT / f"examples/hydrogen-img{i}.png" for i in range(4)} <= inputs
         assert ROOT / "panfig.wasm" in inputs
         assert ROOT / "latex.wasm" not in inputs
+        # loading the EPS interpreter for ordinary PGF would regress startup time.
+        assert ROOT / "eps.wasm" not in inputs
 
         source = directory / "input.cetz"
         source.write_text("let x = 1")
         (directory / "img.svg").write_text('<svg width="-1pt" height="1pt"/>')
+        header = "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 20\n"
+        (directory / "two.eps").write_text(header + "showpage showpage\n")
+        (directory / "broken.eps").write_text(header + "nosuchoperator\n")
         cases = [
+            ('#panfig("%!PS-Adobe-3.0 EPSF-3.0")', "%%BoundingBox"),
+            ('#panfig("two.eps")', "expected a single EPS page"),
+            ('#panfig("broken.eps")', "nosuchoperator"),
             ('#panfig("input.cetz", preamble: "")', "unexpected argument: preamble"),
             ('#panfig("input.cetz", load: (:))', "unexpected argument: load"),
             (

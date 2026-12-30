@@ -1,0 +1,37 @@
+#import "../lib.typ": panfig
+
+#let src = read("fixtures/peak.eps")
+#let data = bytes(src)
+// a binary DOS header points past the preview directory to the PostScript section.
+#let dos = (bytes((197, 208, 211, 198)) + (30).to-bytes(size: 4)
+  + data.len().to-bytes(size: 4) + bytes((0,) * 16 + (255, 255)) + data)
+#context {
+  let size = (width: 120pt, height: 60pt)
+  for input in ("fixtures/peak.eps", path("fixtures/peak.eps"), src, data, dos, raw(src, lang: "eps")) {
+    assert.eq(measure(panfig(input)), size)
+  }
+  assert.eq(measure(panfig(data, format: "eps", width: 60pt)), (width: 60pt, height: 30pt))
+  assert.eq(measure(panfig(data, width: 60pt, height: 50pt, fit: "contain")),
+    (width: 60pt, height: 50pt))
+  // EPS without showpage can declare its bounds after the drawing.
+  let trailer = src.replace("-10 20 110 80", "(atend)").replace("showpage", "%%Trailer" + "\n%%BoundingBox: -10 20 110 80")
+  assert.eq(measure(panfig(trailer)), size)
+
+  let linked = panfig.with(resolve: p => path("fixtures/" + p))
+  let stamp = "\\pgftext[left,bottom]{\\includegraphics[width=40bp]{peak.eps}}"
+  let picture(body) = "\\begin{pgfpicture}" + body + "\\end{pgfpicture}"
+  // exercise the native PGF reader and the bundled TeX driver with the same file.
+  for prefix in ("", "\\relax ") {
+    let actual = measure(linked(prefix + picture(stamp)))
+    assert(calc.abs(actual.width - 40pt) < 0.01pt)
+    assert(calc.abs(actual.height - 20pt) < 0.01pt)
+  }
+  let clip = "\\pgfpathcircle{\\pgfqpoint{10bp}{10bp}}{5bp}\\pgfusepath{clip}"
+  assert.eq(measure(linked(picture(clip + stamp))), (width: 10pt, height: 10pt))
+}
+
+// a multi-glyph label must be replaceable between the two geometry layers.
+#show "peak": it => { metadata("label"); it }
+#show image: it => { metadata("vector"); it }
+#panfig("fixtures/peak.eps")
+#context assert.eq(query(metadata).map(it => it.value), ("vector", "label", "vector"))

@@ -24,6 +24,7 @@ check:
 	cargo test --locked --workspace
 	typst compile --root . tests/stream.typ target/stream.pdf
 	typst compile --root . tests/figures.typ target/figures.pdf
+	typst compile --root . tests/eps.typ target/eps.pdf
 	python3 tests/diagnostics.py
 
 package: all

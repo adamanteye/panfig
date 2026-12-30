@@ -8,6 +8,13 @@ use svgtypes::{Color, Transform, ViewBox};
 
 type Element<'a> = Node<'a, 'a>;
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Origin {
+    Svg,
+    Tex,
+    Eps,
+}
+
 fn opening<'a>(source: &'a str, n: Element) -> &'a str {
     // an attribute value may contain a literal '>'.
     let tag = &source[n.range()];
@@ -115,7 +122,25 @@ impl<'a> Paint<'a> {
     }
 }
 
-fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, tex: bool) -> Option<Value> {
+// pscat emits the pen position of every glyph, even for a single show string.
+// let Typst shape a contiguous label starting at the original baseline origin.
+fn eps_start(xs: &str, em: f64) -> Option<f64> {
+    let mut positions = xs.split_ascii_whitespace();
+    let start = number(positions.next()?)?;
+    let mut prev = start;
+    for position in positions {
+        let x = number(position)?;
+        // separate labels on one baseline can share a text element. collapsing
+        // gaps or reversed runs would silently move them, so keep those in SVG.
+        if x <= prev || x - prev > 1.2 * em {
+            return None;
+        }
+        prev = x;
+    }
+    Some(start)
+}
+
+fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, origin: Origin) -> Option<Value> {
     paint.apply(n, &["x", "y", "data-panfig-label"])?;
     // a positioned tspan is common in single-line Inkscape labels.
     let span = n.first_element_child().filter(|c| {
@@ -124,7 +149,7 @@ fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, tex: bool) -> Option<Val
             && n.children()
                 .all(|s| !s.is_text() || s.text().unwrap_or("").trim().is_empty())
     });
-    let marker = n.attribute("data-panfig-label").filter(|_| tex);
+    let marker = n.attribute("data-panfig-label").filter(|_| origin == Origin::Tex);
     let span = span.filter(|_| marker.is_none());
     if let Some(span) = span {
         if span.has_attribute("transform") {
@@ -133,13 +158,16 @@ fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, tex: bool) -> Option<Val
         paint.apply(span, &["x", "y"])?;
     }
     let coord = |key| {
-        length(
-            span.and_then(|s| s.attribute(key))
-                .or_else(|| n.attribute(key))
-                .unwrap_or("0"),
-        )
+        span.and_then(|s| s.attribute(key))
+            .or_else(|| n.attribute(key))
+            .unwrap_or("0")
     };
-    let (x, y) = (coord("x")?, coord("y")?);
+    let x = if origin == Origin::Eps {
+        eps_start(coord("x"), length(paint.get("font-size", "16"))?)?
+    } else {
+        length(coord("x"))?
+    };
+    let y = length(coord("y"))?;
     let [a, b, c, d, _, _] = paint.matrix.as_coeffs();
     let (sx, sy) = (a.hypot(b), c.hypot(d));
     if sx <= 0.
@@ -203,11 +231,18 @@ fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, tex: bool) -> Option<Val
     if size <= 0. {
         return None;
     }
-    let font = paint.props.get("font-family").map(|s| {
-        s.split(',')
-            .map(|s| s.trim().trim_matches(['\'', '"']))
-            .collect::<Vec<_>>()
-    });
+    // the EPS recorder supplies browser font aliases. lifted labels inherit the
+    // document family without requesting unavailable CSS generic font names.
+    let font =
+        paint
+            .props
+            .get("font-family")
+            .filter(|_| origin != Origin::Eps)
+            .map(|s| {
+                s.split(',')
+                    .map(|s| s.trim().trim_matches(['\'', '"']))
+                    .collect::<Vec<_>>()
+            });
     Some(json!({
         "kind": "text",
         "at": at,
@@ -330,7 +365,7 @@ impl<'a> Slices<'a> {
         n: Element<'a>,
         groups: &mut Vec<Element<'a>>,
         paint: &Paint<'a>,
-        tex: bool,
+        origin: Origin,
     ) {
         if n.has_tag_name("clipPath") {
             if let Some(id) = n.attribute("id") {
@@ -361,14 +396,14 @@ impl<'a> Slices<'a> {
             if next.apply(n, ignore).is_some() {
                 groups.push(n);
                 for child in n.children().filter(Node::is_element) {
-                    self.walk(child, groups, &next, tex);
+                    self.walk(child, groups, &next, origin);
                 }
                 groups.pop();
                 return;
             }
         }
         if n.has_tag_name("text") {
-            if let Some(layer) = text_layer(n, paint.clone(), tex) {
+            if let Some(layer) = text_layer(n, paint.clone(), origin) {
                 self.flush();
                 self.layers.push(layer);
                 return;
@@ -378,7 +413,7 @@ impl<'a> Slices<'a> {
     }
 }
 
-pub fn read(source: &str, tex: bool) -> Result<Vec<u8>> {
+pub fn read(source: &str, origin: Origin) -> Result<Vec<u8>> {
     let doc = roxmltree::Document::parse_with_options(
         source,
         roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() },
@@ -489,7 +524,7 @@ pub fn read(source: &str, tex: bool) -> Result<Vec<u8>> {
         if n.tag_name().namespace() == root.tag_name().namespace()
             && !matches!(n.tag_name().name(), "defs" | "metadata" | "title" | "desc")
         {
-            slices.walk(n, &mut Vec::new(), &paint, tex);
+            slices.walk(n, &mut Vec::new(), &paint, origin);
         }
     }
     slices.flush();

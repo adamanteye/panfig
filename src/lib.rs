@@ -50,8 +50,13 @@ fn json(value: &impl serde::Serialize) -> Result<Vec<u8>, String> {
 
 /// split an SVG viewport into native content and self-contained vector layers.
 #[cfg_attr(target_arch = "wasm32", wasm_minimal_protocol::wasm_func)]
-pub fn read_svg(data: &[u8], host_labels: &[u8]) -> Result<Vec<u8>, String> {
-    svg::read(source(data)?, host_labels == b"tex")
+pub fn read_svg(data: &[u8], origin: &[u8]) -> Result<Vec<u8>, String> {
+    let origin = match origin {
+        b"tex" => svg::Origin::Tex,
+        b"eps" => svg::Origin::Eps,
+        _ => svg::Origin::Svg,
+    };
+    svg::read(source(data)?, origin)
 }
 
 /// identify literal PGF labels for the host typesetter.

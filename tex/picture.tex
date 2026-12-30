@@ -4,8 +4,10 @@
 \DeclareGraphicsRule{.jpg}{panfig}{.jpg}{}
 \DeclareGraphicsRule{.jpeg}{panfig}{.jpeg}{}
 \DeclareGraphicsRule{.svg}{panfig}{.svg}{}
-\DeclareGraphicsExtensions{.png,.jpg,.jpeg,.svg}
-\def\pgfsys@imagesuffixlist{:.png:.jpg:.jpeg:.svg:}
+\DeclareGraphicsRule{.eps}{panfig}{.eps}{}
+\DeclareGraphicsRule{.EPS}{panfig}{.EPS}{}
+\DeclareGraphicsExtensions{.png,.jpg,.jpeg,.svg,.eps}
+\def\pgfsys@imagesuffixlist{:.png:.jpg:.jpeg:.svg:.eps:}
 % report the lower corners of the text box below its baseline.
 \def\pgf@after@text{{%
   \def\pgf@text@hshift{center}\def\pgf@text@vshift{center}%
