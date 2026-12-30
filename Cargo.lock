@@ -650,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "panfig"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "kurbo",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "panfig-eps"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pscat",
  "wasm-minimal-protocol 0.2.1",
@@ -676,7 +676,7 @@ dependencies = [
 
 [[package]]
 name = "panfig-image"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "imagesize",
  "roxmltree",
@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "panfig-tex"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "dvi",

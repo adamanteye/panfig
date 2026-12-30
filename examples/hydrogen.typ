@@ -1,4 +1,4 @@
-#import "@preview/panfig:0.1.0": panfig
+#import "@preview/panfig:0.2.0": panfig
 
 #set page(width: auto, height: auto, margin: 12pt)
 

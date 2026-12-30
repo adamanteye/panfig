@@ -8,7 +8,7 @@ typwire = "=0.2.0"
 
 [package]
 name = "panfig"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["Xuelin Yang <xuelin@adamanteye.cc>"]
