@@ -440,10 +440,11 @@ pub fn read(source: &str, origin: Origin) -> Result<Vec<u8>> {
         return Err("invalid intrinsic dimensions for SVG".into());
     }
     let viewport = [0., 0., w, h];
+    // Typst already owns these bytes. only serialize SVG fragments when slicing.
     let whole = || {
         super::json(&json!({
             "viewport": viewport,
-            "layers": [{"kind": "svg", "rect": viewport, "svg": source}],
+            "layers": [{"kind": "source", "rect": viewport}],
         }))
     };
     if !has_text(root) {
