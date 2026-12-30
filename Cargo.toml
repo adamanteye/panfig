@@ -3,6 +3,8 @@ resolver = "2"
 members = ["tex", "image", "eps"]
 
 [workspace.dependencies]
+base64 = "0.23"
+roxmltree = "0.21"
 # keep the wire format in sync with the Typst import in lib.typ.
 typwire = "=0.2.0"
 
@@ -18,9 +20,9 @@ description = "Import PGF, TikZ, SVG and EPS figures as Typst content"
 crate-type = ["cdylib"]
 
 [dependencies]
-base64 = "0.22"
+base64.workspace = true
 panfig-image = { path = "image" }
-kurbo = "0.11.3"
+kurbo = "0.13"
 # keep the converter and the Typst scope in lib.typ on the same release.
 mitex = { git = "https://github.com/mitex-rs/mitex", tag = "0.2.8" }
 mitex-lexer = { git = "https://github.com/mitex-rs/mitex", tag = "0.2.8" }
@@ -30,8 +32,8 @@ mitex-spec-gen = { git = "https://github.com/mitex-rs/mitex", tag = "0.2.8", fea
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 typwire.workspace = true
-svgtypes = "0.15"
-roxmltree = "0.20"
+svgtypes = "0.16"
+roxmltree.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-minimal-protocol = "0.2.1"
