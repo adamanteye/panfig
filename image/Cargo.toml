@@ -5,5 +5,5 @@ edition = "2021"
 license = "MIT"
 
 [dependencies]
-imagesize = "0.13"
-roxmltree = "0.20"
+imagesize = "0.15"
+roxmltree.workspace = true
