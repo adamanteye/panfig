@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["tex", "image"]
+members = ["tex", "image", "eps"]
 
 [workspace.dependencies]
 # keep the wire format in sync with the Typst import in lib.typ.
@@ -12,7 +12,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 authors = ["Xuelin Yang <xuelin@adamanteye.cc>"]
-description = "Import PGF, TikZ and SVG figures as Typst content"
+description = "Import PGF, TikZ, SVG and EPS figures as Typst content"
 
 [lib]
 crate-type = ["cdylib"]
