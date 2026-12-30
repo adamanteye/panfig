@@ -9,6 +9,8 @@ PGF/TikZ code that needs TeX runs in a bundled WebAssembly e-TeX engine.
 
 Requires Typst 0.15 or later. [panfig on Typst Universe](https://typst.app/universe/package/panfig/)
 
+[![Hydrogen atom wavefunction probability densities](examples/hydrogen-preview.png)](examples/hydrogen.typ)
+
 ## Usage
 
 ```typst
