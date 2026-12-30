@@ -19,14 +19,25 @@ def check_fit(directory):
   <path d="M0 0h20v10H0z M60 30h20v10H60z" fill="blue"/>
 </svg>
 ```
+#let eps = ```eps
+%!PS-Adobe-3.0 EPSF-3.0
+%%BoundingBox: -20 10 60 50
+%%EndComments
+1 0 0 setrgbcolor -20 10 80 40 rectfill
+0 0 1 setrgbcolor -20 40 20 10 rectfill 40 10 20 10 rectfill
+%%EOF
+```
 #for fit in ("cover", "contain", "stretch") {
-  for render in (panfig, image) {
-    page(render(bytes(drawing.text), width: 64pt, height: 64pt, fit: fit))
+  for (render, source) in ((image, bytes(drawing.text)), (panfig, drawing), (panfig, eps)) {
+    page(render(source, width: 64pt, height: 64pt, fit: fit))
   }
 }''')
     run(["typst", "compile", "--root", ROOT, "--ppi", "72", entry, directory / "fit-{p}.png"], check=True)
-    for page in (1, 3, 5):
-        assert (directory / f"fit-{page}.png").read_bytes() == (directory / f"fit-{page + 1}.png").read_bytes()
+    # a misplaced EPS origin or inverted vertical axis can keep the correct layout size.
+    for page in (1, 4, 7):
+        expected = (directory / f"fit-{page}.png").read_bytes()
+        for offset in (1, 2):
+            assert (directory / f"fit-{page + offset}.png").read_bytes() == expected
 
 
 def main():

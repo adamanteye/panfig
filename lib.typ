@@ -275,7 +275,8 @@
       }
       host-labels = job.labels.to-dict()
       warnings = result.at("warnings", default: ())
-      doc = json(wasm.read_svg(bytes(result.svg), bytes("tex")))
+      input = bytes(result.svg)
+      doc = json(wasm.read_svg(input, bytes("tex")))
     }
 
     let viewport = doc.at("viewport", default: none)
@@ -288,9 +289,10 @@
       let entry = if layer.kind == "bounds" {
         let (x, y, w, h) = point(layer.rect)
         (x: x, y: y, width: w, height: h, body: [])
-      } else if layer.kind == "svg" {
+      } else if layer.kind in ("svg", "source") {
         let (x, y, w, h) = point(layer.rect)
-        (x: x, y: y, width: w, height: h, body: image(bytes(layer.svg), format: "svg", width: w, height: h))
+        let data = if layer.kind == "source" { input } else { bytes(layer.svg) }
+        (x: x, y: y, width: w, height: h, body: image(data, format: "svg", width: w, height: h))
       } else if layer.kind == "host-text" {
         let item = host-labels.at(layer.id)
         let body = run-text(item.runs, item.at("font", default: none), item.at("size", default: none), math-scope: math-scope)
