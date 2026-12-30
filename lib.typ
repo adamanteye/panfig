@@ -45,7 +45,7 @@
 
   let needs-math(runs) = runs.any(r => "math" in r)
   let load-mitex() = {
-    import "@preview/mitex:0.2.7": mitex-scope
+    import "@preview/mitex:0.2.8": mitex-scope
     mitex-scope
   }
 
