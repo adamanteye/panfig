@@ -70,11 +70,14 @@ def compile_engine(wd, engine):
     build = ROOT / "target" / "tex"
     subprocess.run(["cargo", "build", "--locked", "--release", "--manifest-path", ROOT/"tex/Cargo.toml",
                     "--target", target, "--target-dir", build], check=True, env=env)
-    subprocess.run(["wasm-merge", "--all-features", "--rename-export-conflicts",
+    # keep both stages on the same feature set. Binaryen 134 can otherwise emit
+    # compact imports during the merge that the optimizer cannot read.
+    features = ["--enable-simd", "--enable-bulk-memory", "--enable-nontrapping-float-to-int",
+                "--enable-sign-ext", "--enable-mutable-globals"]
+    subprocess.run(["wasm-merge", *features, "--rename-export-conflicts",
                     build/target/"release/panfig_tex.wasm", "library", guest, "tex",
                     "-o", wd/"latex.wasm"], check=True)
-    subprocess.run(["wasm-opt", "-O3", "--enable-simd", "--enable-bulk-memory", "--enable-nontrapping-float-to-int",
-                    "--enable-sign-ext", "--enable-mutable-globals",
+    subprocess.run(["wasm-opt", "-O3", *features,
                     wd/"latex.wasm", "-o", wd/"latex.wasm"], check=True)
 
 
