@@ -6,12 +6,13 @@ license = "MIT"
 compiler = "0.15.0"
 categories = ["visualization", "utility"]
 entrypoint = "lib.typ"
-description = "Import PGF, TikZ and SVG figures as Typst content."
+description = "Import PGF, TikZ, SVG and EPS figures as Typst content."
 repository = "https://github.com/adamanteye/panfig"
 exclude = [
     "examples",
     ".github",
     "src",
+    "eps",
     "image",
     "tests",
     "Makefile",
