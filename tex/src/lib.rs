@@ -422,7 +422,12 @@ pub fn compile(source: &[u8], files: &[u8]) -> Result<Vec<u8>, String> {
                                     || p.strip_prefix(name).is_some_and(|ext| {
                                         matches!(
                                             ext,
-                                            ".tex" | ".png" | ".jpg" | ".jpeg" | ".svg"
+                                            ".tex"
+                                                | ".png"
+                                                | ".jpg"
+                                                | ".jpeg"
+                                                | ".svg"
+                                                | ".eps"
                                         )
                                     })
                             })

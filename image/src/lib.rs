@@ -5,7 +5,8 @@ pub fn mime(name: &str) -> Option<&'static str> {
     match name.rsplit('.').next()?.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
-        "svg" => Some("image/svg+xml"),
+        // the Typst host converts EPS before passing the original name and bytes.
+        "svg" | "eps" => Some("image/svg+xml"),
         _ => None,
     }
 }

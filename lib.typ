@@ -165,13 +165,16 @@
       return (source.text, source.at("lang", default: none), false)
     }
     let is-file = type(source) == str and not source.contains("\\") and (
-      source.contains(regex("(?i)^[^\r\n]+[.](pgf|tikz|tex|svg|typ|cetz)$"))
+      source.contains(regex("(?i)^[^\r\n]+[.](pgf|tikz|tex|svg|eps|typ|cetz)$"))
       and not source.starts-with(regex("^\\s*(%|<)"))
     )
     (source, if is-file { lower(source.split(".").last()) }, is-file)
   }
 
-  /// import a filename, path, raw block, string or bytes as a Typst figure.
+  // keep the PostScript interpreter and fonts out of non-EPS compilations.
+  let eps(data, mode) = plugin("eps.wasm").read_eps(data, bytes(mode))
+
+  /// import PGF, TikZ, SVG or single-page EPS from a filename, path, raw block, string or bytes.
   let import-figure(format: auto, resolve: none,
     width: auto, height: auto, fit: "cover", ..input) = context {
     let (source, lang, is-file) = unpack-source(..input)
@@ -193,19 +196,28 @@
       assert(resource-path != none, message: "To read " + repr(name) + ", pass resolve: p => path(p) at the document call site.")
       read(resource-path(name), encoding: none)
     }
+    // keep the requested filename for TeX, but supply drawable SVG bytes to both backends.
+    let linked(name) = {
+      let data = resource(name)
+      if lower(name).ends-with(".eps") { eps(data, "paths") } else { data }
+    }
     let inputs = (:)
     let input = if type(source) == path { read(source, encoding: none) } else { bytes(source) }
     if format == auto {
-      format = if lang == "svg" or str(input).trim().starts-with("<") or str(input).trim().starts-with("\u{feff}<") { "svg" }
+      // inspect the ASCII or DOS EPS signature before decoding binary font and image data.
+      let prefix(sig) = input.len() >= sig.len() and input.slice(0, sig.len()) == sig
+      format = if lang == "eps" or prefix(bytes("%!PS-Adobe-")) or prefix(bytes((197, 208, 211, 198))) { "eps" }
+        else if lang == "svg" or str(input).trim().starts-with("<") or str(input).trim().starts-with("\u{feff}<") { "svg" }
         else if lang in ("cetz","typ","typst") { "cetz" } else { "pgf" }
     }
     if format in ("tex", "latex", "tikz") { format = "pgf" }
-    assert(format in ("pgf", "svg"), message: "Unsupported input format " + repr(format) + ". Import PGF, TikZ or SVG. Use CeTZ canvases directly as Typst content.")
+    assert(format in ("pgf", "svg", "eps"), message: "Unsupported input format " + repr(format) + ". Import PGF, TikZ, SVG or EPS. Use CeTZ canvases directly as Typst content.")
     let math-scope = none
     let host-labels = (:)
     let warnings = ()
-    let doc = if format == "svg" {
-      json(wasm.read_svg(input, bytes("svg")))
+    let doc = if format in ("svg", "eps") {
+      if format == "eps" { input = eps(input, "text") }
+      json(wasm.read_svg(input, bytes(format)))
     } else {
       let read-pgf(files) = typwire.decode(wasm.read_pgf(input, typwire.encode(files)))
       let result = read-pgf(inputs)
@@ -249,7 +261,7 @@
         if pending.len() == 0 { panic(result.error) }
         if pending.len() > 1 { panic(result.error + "\nSpecify the linked filename with its extension.") }
         let name = pending.first()
-        let data = resource(name)
+        let data = linked(name)
         if name.ends-with(".pgf") or name.ends-with(".tex") {
           let (source, extra, decls) = prepare(str(data), job.files.len()+1)
           if math-scope == none and extra.any(((_, item)) => needs-math(item.runs)) {
@@ -289,7 +301,7 @@
         place-box(layer, label(body, layer.anchor))
       } else if layer.kind == "image" {
         let name = layer.file
-        let data = resource(name)
+        let data = linked(name)
         let (w, h) = json(wasm.image_size(data, bytes(name)))
         let width = layer.width
         let height = layer.height
@@ -298,7 +310,7 @@
         let e = bounds(layer.anchor, width * 1pt, height * 1pt, height * 1pt)
         if "slice" in layer {
           let (x, y, w, h) = point(layer.slice.rect)
-          let mime = (png: "png", jpg: "jpeg", jpeg: "jpeg", svg: "svg+xml").at(lower(name.split(".").last()))
+          let mime = (png: "png", jpg: "jpeg", jpeg: "jpeg", svg: "svg+xml", eps: "svg+xml").at(lower(name.split(".").last()))
           let tag = ("<image x=\"" + number(e.x) + "\" y=\"" + number(e.y) + "\" width=\"" + number(e.width)
             + "\" height=\"" + number(e.height) + "\" preserveAspectRatio=\"none\" xlink:href=\"data:image/" + mime + ";base64," + str(wasm.pack(data)) + "\"/>")
           let svg = layer.slice.svg.replace("<!--image-->", tag)
