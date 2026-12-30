@@ -103,7 +103,16 @@ fn open(len: usize, p: usize, writing: bool) -> i32 {
         if writing {
             f.data.insert(name.clone(), Rc::default());
         } else if !f.data.contains_key(&name) {
-            if let Some(font) = name.strip_suffix(".tfm") {
+            // project files and earlier writes shadow the read-only macro bundle.
+            if let Some(bytes) = RUNTIME.with_borrow(|rt| rt.files.get(&name).copied()) {
+                let mut data = Vec::new();
+                match flate2::read::GzDecoder::new(bytes).read_to_end(&mut data) {
+                    Ok(_) => {
+                        f.data.insert(name.clone(), Rc::new(data));
+                    }
+                    Err(e) => f.io_error = Some(format!("invalid bundled {name}: {e}")),
+                }
+            } else if let Some(font) = name.strip_suffix(".tfm") {
                 if !f.missing_fonts.iter().any(|s| s == font) {
                     f.missing_fonts.push(font.to_owned());
                 }
@@ -272,7 +281,7 @@ pub extern "C" fn tex_final_end() {}
 #[derive(Default)]
 struct Runtime {
     pages: Vec<(usize, Vec<u8>)>,
-    files: HashMap<String, Rc<Vec<u8>>>,
+    files: HashMap<String, &'static [u8]>,
 }
 
 thread_local! { static RUNTIME: RefCell<Runtime> = RefCell::default(); }
@@ -285,28 +294,25 @@ const TEXMF: &[u8] = include_bytes!(env!("PANFIG_TEXMF"));
 pub fn initialize() -> Result<Vec<u8>, String> {
     let mut runtime = Runtime::default();
     let mut fmt = flate2::read::GzDecoder::new(FORMAT);
-    let mut page = [0u8; 65536];
-    for offset in (0..TEX_MEMORY).step_by(page.len()) {
-        fmt.read_exact(&mut page).map_err(|e| e.to_string())?;
-        if offset == 0 && page[0] != 0 {
-            return Err("invalid TeX format".into());
-        }
-        if let Some(end) = page.iter().rposition(|&v| v != 0) {
-            let start = usize::from(offset == 0);
-            if end >= start {
-                runtime.pages.push((offset + start, page[start..=end].to_vec()));
-            }
+    // pack_format omits the null byte and trailing zeros on each wasm page.
+    for offset in (0..TEX_MEMORY).step_by(65536) {
+        let mut header = [0; 4];
+        fmt.read_exact(&mut header).map_err(|e| e.to_string())?;
+        let len = u32::from_le_bytes(header) as usize;
+        if len != 0 {
+            let mut data = vec![0; len];
+            fmt.read_exact(&mut data).map_err(|e| e.to_string())?;
+            runtime.pages.push((offset.max(1), data));
         }
     }
-    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(TEXMF));
+    let mut tar = tar::Archive::new(TEXMF);
     for entry in tar.entries().map_err(|e| e.to_string())? {
-        let mut e = entry.map_err(|e| e.to_string())?;
+        let e = entry.map_err(|e| e.to_string())?;
         if e.header().entry_type().is_file() {
             let name =
                 e.path().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
-            let mut data = Vec::new();
-            e.read_to_end(&mut data).map_err(|e| e.to_string())?;
-            runtime.files.insert(name, Rc::new(data));
+            let start = e.raw_file_position() as usize;
+            runtime.files.insert(name, &TEXMF[start..start + e.size() as usize]);
         }
     }
     RUNTIME.set(runtime);
@@ -327,7 +333,6 @@ pub fn compile(source: &[u8], files: &[u8]) -> Result<Vec<u8>, String> {
         for (offset, data) in &rt.pages {
             unsafe { mem(*offset, data.len()) }.copy_from_slice(data);
         }
-        fs.data.clone_from(&rt.files);
         Ok(())
     })?;
     let mut images = HashMap::new();

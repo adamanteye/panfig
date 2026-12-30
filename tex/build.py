@@ -66,16 +66,30 @@ def compile_engine(wd, engine):
                                             "-C", "link-arg=--global-base=72089600"]
     env[key] = " ".join(flags)
     env["PANFIG_FORMAT"] = str(wd / "format.gz")
-    env["PANFIG_TEXMF"] = str(wd / "texmf.tar.gz")
+    env["PANFIG_TEXMF"] = str(wd / "texmf.tar")
     build = ROOT / "target" / "tex"
     subprocess.run(["cargo", "build", "--locked", "--release", "--manifest-path", ROOT/"tex/Cargo.toml",
                     "--target", target, "--target-dir", build], check=True, env=env)
     subprocess.run(["wasm-merge", "--all-features", "--rename-export-conflicts",
                     build/target/"release/panfig_tex.wasm", "library", guest, "tex",
                     "-o", wd/"latex.wasm"], check=True)
-    subprocess.run(["wasm-opt", "-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int",
+    subprocess.run(["wasm-opt", "-O3", "--enable-simd", "--enable-bulk-memory", "--enable-nontrapping-float-to-int",
                     "--enable-sign-ext", "--enable-mutable-globals",
                     wd/"latex.wasm", "-o", wd/"latex.wasm"], check=True)
+
+
+def pack_format(dump):
+    # TeX reserves 1100 wasm pages. Rust cannot form a slice at address zero.
+    page = 65536
+    if len(dump) != 1100 * page or dump[0] != 0:
+        raise ValueError("unexpected TeX memory snapshot")
+    # record each page's nonzero prefix once, avoiding a full scan at plugin startup.
+    packed = bytearray()
+    for offset in range(0, len(dump), page):
+        data = dump[max(1, offset):offset + page].rstrip(b"\0")
+        packed.extend(len(data).to_bytes(4, "little"))
+        packed.extend(data)
+    return gzip.compress(packed, mtime=0)
 
 
 def build(wd):
@@ -84,7 +98,7 @@ def build(wd):
         base = "rust_tikz-0.1.0/"
         assets = base + "src/assets/"
         engine = package.extractfile(assets + "tex.wasm").read()
-        (wd/"format.gz").write_bytes(gzip.compress(package.extractfile(assets+"core.dump").read(), mtime=0))
+        (wd/"format.gz").write_bytes(pack_format(package.extractfile(assets+"core.dump").read()))
         (wd/"rust-tikz.LICENSE").write_bytes(package.extractfile(base+"LICENSE").read())
         with tarfile.open(fileobj=package.extractfile(assets+"tex_files.tar.gz"), mode="r|gz") as bundle:
             inputs = {Path(e.name).name: bundle.extractfile(e).read() for e in bundle if e.isfile()}
@@ -95,13 +109,13 @@ def build(wd):
                 file = Path(member.name)
                 if member.isfile() and file.name in ("twoopt.sty", "calc.sty", "mhchem.sty") and member.name.startswith("tex/latex/"):
                     inputs[file.name] = package.extractfile(member).read()
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as package:
+    # independent streams let the runtime inflate only the packages opened by TeX.
+    with tarfile.open(wd / "texmf.tar", mode="w") as package:
         for name, data in sorted(inputs.items()):
+            data = gzip.compress(data, mtime=0)
             info = tarfile.TarInfo(name)
             info.size = len(data)
             package.addfile(info, io.BytesIO(data))
-    (wd/"texmf.tar.gz").write_bytes(gzip.compress(buf.getvalue(), mtime=0))
     compile_engine(wd, engine)
     for file in ("latex.wasm", "rust-tikz.LICENSE"):
         shutil.copyfile(wd/file, ROOT/file)
