@@ -1,6 +1,4 @@
 WASM_TARGET = wasm32-unknown-unknown
-# prefer the project-local toolchain when installed, including in release builds.
-export PATH := $(CURDIR)/target/toolchain/bin:$(PATH)
 # Typst supports standard SIMD from 0.14. pass the same target to all three plugins.
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS += -C target-feature=+simd128
 WASM_FEATURES = --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals
