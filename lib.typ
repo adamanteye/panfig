@@ -214,6 +214,7 @@
     assert(format in ("pgf", "svg", "eps"), message: "Unsupported input format " + repr(format) + ". Import PGF, TikZ, SVG or EPS. Use CeTZ canvases directly as Typst content.")
     let math-scope = none
     let host-labels = (:)
+    let tex-files = none
     let warnings = ()
     let doc = if format in ("svg", "eps") {
       if format == "eps" { input = eps(input) }
@@ -274,6 +275,7 @@
         (job, result) = compile(job, math-scope: math-scope)
       }
       host-labels = job.labels.to-dict()
+      tex-files = job.files
       warnings = result.at("warnings", default: ())
       input = bytes(result.svg)
       doc = json(wasm.read_svg(input, bytes("tex")))
@@ -303,7 +305,8 @@
         place-box(layer, label(body, layer.anchor))
       } else if layer.kind == "image" {
         let name = layer.file
-        let data = linked(name)
+        // TeX image markers can only refer to resources already in the job.
+        let data = if tex-files == none { linked(name) } else { tex-files.at(name) }
         let (w, h) = json(wasm.image_size(data, bytes(name)))
         let width = layer.width
         let height = layer.height
@@ -318,7 +321,9 @@
           let svg = layer.slice.svg.replace("<!--image-->", tag)
           (x: x, y: y, width: w, height: h, body: image(bytes(svg), format: "svg", width: w, height: h))
         } else {
-          let body = image(data, width: e.width, height: e.height, fit: "stretch")
+          // re-enter the SVG reader to keep the EPS viewport, paint order and native labels.
+          let render = if lower(name).ends-with(".eps") { import-figure.with(format: "svg") } else { image }
+          let body = render(data, width: e.width, height: e.height, fit: "stretch")
           place-box(layer, (..e, body: body))
         }
       }

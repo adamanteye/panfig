@@ -345,21 +345,24 @@ pub fn compile(source: &[u8], files: &[u8]) -> Result<Vec<u8>, String> {
                 Rc::new(format!(r"\expandafter\def\csname Gin@urx\endcsname{{{w}}}\expandafter\def\csname Gin@ury\endcsname{{{h}}}\expandafter\def\csname panfigimagefile\endcsname{{{key}}}%").into_bytes()),
             );
             fs.data.insert(name.clone(), Rc::new(b"% image\n".to_vec()));
-            let image = if mime == "image/svg+xml" && name.starts_with("panfig-label-") {
-                let src = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
-                let doc = roxmltree::Document::parse(src).map_err(|e| e.to_string())?;
-                let content = doc
-                    .root_element()
-                    .children()
-                    .filter(|n| n.is_element())
-                    .map(|n| &src[n.range()])
-                    .collect();
-                svg::Image::Label { width: w, height: h, content }
-            } else {
-                let mut url = format!("data:{mime};base64,");
-                STANDARD.encode_string(bytes, &mut url);
-                svg::Image::Encoded(url)
-            };
+            let eps = name.to_ascii_lowercase().ends_with(".eps");
+            let image =
+                if !eps && mime == "image/svg+xml" && name.starts_with("panfig-label-") {
+                    let src = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+                    let doc =
+                        roxmltree::Document::parse(src).map_err(|e| e.to_string())?;
+                    let content = doc
+                        .root_element()
+                        .children()
+                        .filter(|n| n.is_element())
+                        .map(|n| &src[n.range()])
+                        .collect();
+                    svg::Image::Label { width: w, height: h, content }
+                } else {
+                    let mut url = format!("data:{mime};base64,");
+                    STANDARD.encode_string(bytes, &mut url);
+                    svg::Image::Encoded { url, eps: eps.then_some(name) }
+                };
             images.insert(key, image);
         } else {
             fs.data.insert(name, Rc::new(bytes.into_inner()));

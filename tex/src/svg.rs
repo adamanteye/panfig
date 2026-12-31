@@ -9,7 +9,7 @@ type Result<T> = std::result::Result<T, String>;
 const BP: f64 = 72. / 72.27;
 
 pub enum Image {
-    Encoded(String),
+    Encoded { url: String, eps: Option<String> },
     Label { content: String, width: f64, height: f64 },
 }
 
@@ -463,7 +463,14 @@ impl Page {
                 .ok_or_else(|| format!("missing embedded image {name:?}"))?;
             match image {
                 Image::Label{content,width,height} => write!(self.body,r#"<g color="{}" transform="translate({x} {}) scale({} {})">{content}</g>"#,self.colors.last().unwrap(),y-h,w/width,h/height).unwrap(),
-                Image::Encoded(url) => write!(self.body,r#"<image x="{x}" y="{}" width="{w}" height="{h}" preserveAspectRatio="none" xlink:href="{url}"/>"#,y-h).unwrap(),
+                Image::Encoded { url, eps } => {
+                    // the host can lift the EPS labels at this exact placement.
+                    // keep the image itself for complex clips and opacity groups.
+                    let marker = eps.as_ref().map(|file| {
+                        format!(r#" data-panfig-eps="{}""#, escape_xml(file))
+                    }).unwrap_or_default();
+                    write!(self.body, r#"<image{marker} x="{x}" y="{}" width="{w}" height="{h}" preserveAspectRatio="none" xlink:href="{url}"/>"#, y - h).unwrap();
+                }
             }
         } else if let Some(s) = cmd.strip_prefix("papersize=") {
             let len = |s: &str| {

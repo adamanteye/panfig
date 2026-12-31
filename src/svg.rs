@@ -225,8 +225,41 @@ fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, origin: Origin) -> Optio
     }))
 }
 
-fn has_text(n: Element) -> bool {
-    n.descendants().any(|d| d.is_element() && d.has_tag_name("text"))
+fn has_labels(n: Element, origin: Origin) -> bool {
+    n.descendants().any(|d| {
+        d.has_tag_name("text")
+            || (origin == Origin::Tex
+                && d.has_tag_name("image")
+                && d.has_attribute("data-panfig-eps"))
+    })
+}
+
+// the TeX driver puts the original file key on an otherwise drawable SVG image.
+// express its placement in the same units as a native PGF image layer.
+fn embedded_eps<'a>(n: Element<'a>, mut paint: Paint<'a>) -> Option<Value> {
+    let file = n.attribute("data-panfig-eps")?;
+    paint.apply(
+        n,
+        &["data-panfig-eps", "x", "y", "width", "height", "preserveAspectRatio", "href"],
+    )?;
+    let coord = |key| length(n.attribute(key)?);
+    let at = paint.matrix * kurbo::Point::new(coord("x")?, coord("y")?);
+    let [a, b, c, d, _, _] = paint.matrix.as_coeffs();
+    let sx = a.hypot(b);
+    let sy = paint.matrix.determinant() / sx;
+    let (width, height) = (coord("width")?, coord("height")?);
+    // singular image placements have no area. avoid constructing an invalid Typst box.
+    if !sy.is_finite() || sy == 0. || width <= 0. || height <= 0. {
+        return None;
+    }
+    Some(json!({
+        "kind": "image",
+        "file": file,
+        "width": width, "height": height,
+        "at": [at.x, at.y], "anchor": "north-west",
+        "angle": b.atan2(a).to_degrees(), "scale": [sx, sy],
+        "shear": (a * c + b * d) / (sx * sy),
+    }))
 }
 
 fn is_viewport_clip(n: Element, matrix: Affine, size: [f64; 2]) -> bool {
@@ -352,7 +385,7 @@ impl<'a> Slices<'a> {
             }
             return;
         }
-        if !has_text(n) {
+        if !has_labels(n, origin) {
             self.fallback(groups, n);
             return;
         }
@@ -372,12 +405,15 @@ impl<'a> Slices<'a> {
                 return;
             }
         }
-        if n.has_tag_name("text") {
-            if let Some(layer) = text_layer(n, paint.clone(), origin) {
-                self.flush();
-                self.layers.push(layer);
-                return;
-            }
+        let layer = match n.tag_name().name() {
+            "text" => text_layer(n, paint.clone(), origin),
+            "image" if origin == Origin::Tex => embedded_eps(n, paint.clone()),
+            _ => None,
+        };
+        if let Some(layer) = layer {
+            self.flush();
+            self.layers.push(layer);
+            return;
         }
         self.fallback(groups, n);
     }
@@ -417,7 +453,7 @@ pub fn read(source: &str, origin: Origin) -> Result<Vec<u8>> {
             "layers": [{"kind": "source", "rect": viewport}],
         }))
     };
-    if !has_text(root) {
+    if !has_labels(root, origin) {
         return whole();
     }
     let mut paint = Paint::default();
