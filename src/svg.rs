@@ -1,6 +1,6 @@
 //! lift representable SVG text while keeping geometry in paint-ordered SVG slices.
-use super::drawing::Result;
-use kurbo::{Affine, BezPath, Rect, Shape};
+use super::drawing::{rectangle, Result};
+use kurbo::{Affine, BezPath, Rect};
 use roxmltree::Node;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -56,6 +56,7 @@ fn length(s: &str) -> Option<f64> {
 #[derive(Clone, Default)]
 struct Paint<'a> {
     matrix: Affine,
+    clip: Option<Rect>,
     props: HashMap<&'a str, &'a str>,
 }
 
@@ -262,67 +263,41 @@ fn embedded_eps<'a>(n: Element<'a>, mut paint: Paint<'a>) -> Option<Value> {
     }))
 }
 
-fn is_viewport_clip(n: Element, matrix: Affine, size: [f64; 2]) -> bool {
-    let mut children = n.children().filter(Node::is_element);
-    let Some(child) = children.next() else {
-        return false;
-    };
-    if children.next().is_some() || child.attribute("transform").is_some() {
-        return false;
+fn clip_rectangle(n: Element) -> Option<Rect> {
+    // other coordinate systems, transforms and composite paths require SVG clipping.
+    if n.attributes().any(|a| a.name() != "id") {
+        return None;
     }
-    let path = match child.tag_name().name() {
+    let mut children = n.children().filter(Node::is_element);
+    let child = children.next()?;
+    if children.next().is_some()
+        || child.attributes().any(|a| {
+            !matches!(a.name(), "d" | "clip-rule" | "x" | "y" | "width" | "height" | "id")
+        })
+    {
+        return None;
+    }
+    match child.tag_name().name() {
         "path" => {
-            let Some(d) = child.attribute("d") else {
-                return false;
-            };
             let mut p = BezPath::new();
-            for el in svgtypes::SimplifyingPathParser::from(d) {
+            for el in svgtypes::SimplifyingPathParser::from(child.attribute("d")?) {
                 use svgtypes::SimplePathSegment::*;
-                match el {
-                    Ok(MoveTo { x, y }) => p.move_to((x, y)),
-                    Ok(LineTo { x, y }) => p.line_to((x, y)),
-                    Ok(ClosePath) => p.close_path(),
-                    _ => return false,
+                match el.ok()? {
+                    MoveTo { x, y } => p.move_to((x, y)),
+                    LineTo { x, y } if !p.elements().is_empty() => p.line_to((x, y)),
+                    ClosePath if !p.elements().is_empty() => p.close_path(),
+                    _ => return None,
                 }
             }
-            p
+            rectangle(&p)
         }
         "rect" => {
             let dim = |k| length(child.attribute(k).unwrap_or("0"));
-            let (Some(x), Some(y), Some(w), Some(h)) =
-                (dim("x"), dim("y"), dim("width"), dim("height"))
-            else {
-                return false;
-            };
-            Rect::new(x, y, x + w, y + h).to_path(0.001)
+            let (x, y, w, h) = (dim("x")?, dim("y")?, dim("width")?, dim("height")?);
+            (w >= 0. && h >= 0.).then(|| Rect::new(x, y, x + w, y + h))
         }
-        _ => return false,
-    };
-    let path = matrix * path;
-    let b = path.bounding_box();
-    let eps = 0.5;
-    if !(b.x0 <= eps && b.y0 <= eps && b.x1 >= size[0] - eps && b.y1 >= size[1] - eps) {
-        return false;
+        _ => None,
     }
-    // ensure every vertex lies on the outer rectangle corners (not a diamond or polygon).
-    let on_corner = |p: kurbo::Point| {
-        ((p.x - b.x0).abs() <= eps || (p.x - b.x1).abs() <= eps)
-            && ((p.y - b.y0).abs() <= eps || (p.y - b.y1).abs() <= eps)
-    };
-    let mut count = 0usize;
-    for el in path.elements() {
-        match *el {
-            kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) => {
-                if !on_corner(p) {
-                    return false;
-                }
-                count += 1;
-            }
-            kurbo::PathEl::ClosePath => {}
-            _ => return false,
-        }
-    }
-    (4..=5).contains(&count)
 }
 
 // consecutive SVG elements share ancestor wrappers and the original definitions.
@@ -330,7 +305,7 @@ struct Slices<'a> {
     source: &'a str,
     root: Element<'a>,
     defs: String,
-    viewport_clips: HashSet<&'a str>,
+    clips: HashMap<&'a str, Rect>,
     groups: Vec<Element<'a>>,
     body: String,
     layers: Vec<Value>,
@@ -371,10 +346,8 @@ impl<'a> Slices<'a> {
         origin: Origin,
     ) {
         if n.has_tag_name("clipPath") {
-            if let Some(id) = n.attribute("id") {
-                if is_viewport_clip(n, paint.matrix, [self.rect[2], self.rect[3]]) {
-                    self.viewport_clips.insert(id);
-                }
+            if let (Some(id), Some(rect)) = (n.attribute("id"), clip_rectangle(n)) {
+                self.clips.insert(id, rect);
             }
             for &g in groups.iter() {
                 self.defs.push_str(opening(self.source, g));
@@ -391,12 +364,23 @@ impl<'a> Slices<'a> {
         }
         if n.has_tag_name("g") && groups.len() < 128 {
             let mut next = paint.clone();
-            let skip_clip = n
+            let clip = n
                 .attribute("clip-path")
                 .and_then(|v| v.trim().strip_prefix("url(#")?.strip_suffix(')'))
-                .is_some_and(|id| self.viewport_clips.contains(id));
-            let ignore: &[&str] = if skip_clip { &["clip-path"] } else { &[] };
+                .and_then(|id| self.clips.get(id));
+            let ignore: &[&str] = if clip.is_some() { &["clip-path"] } else { &[] };
             if next.apply(n, ignore).is_some() {
+                if let Some(&rect) = clip {
+                    // clips are in the referencing group's user coordinates.
+                    // a rotated or skewed box cannot be clipped by its bounding box.
+                    let [a, b, c, d, _, _] = next.matrix.as_coeffs();
+                    if !(a == 0. && d == 0. || b == 0. && c == 0.) {
+                        self.fallback(groups, n);
+                        return;
+                    }
+                    let rect = next.matrix.transform_rect_bbox(rect);
+                    next.clip = Some(next.clip.map_or(rect, |r| r.intersect(rect)));
+                }
                 groups.push(n);
                 for child in n.children().filter(Node::is_element) {
                     self.walk(child, groups, &next, origin);
@@ -410,7 +394,13 @@ impl<'a> Slices<'a> {
             "image" if origin == Origin::Tex => embedded_eps(n, paint.clone()),
             _ => None,
         };
-        if let Some(layer) = layer {
+        if let Some(mut layer) = layer {
+            if let Some(rect) = paint.clip {
+                if rect.is_zero_area() {
+                    return;
+                }
+                layer["clip"] = json!([rect.x0, rect.y0, rect.width(), rect.height()]);
+            }
             self.flush();
             self.layers.push(layer);
             return;
@@ -522,7 +512,7 @@ pub fn read(source: &str, origin: Origin) -> Result<Vec<u8>> {
         root,
         rect: viewport,
         defs: defs.iter().map(|d| &source[d.range()]).collect(),
-        viewport_clips: HashSet::new(),
+        clips: HashMap::new(),
         groups: Vec::new(),
         body: String::new(),
         layers: Vec::new(),

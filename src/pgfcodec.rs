@@ -2,7 +2,7 @@
 use super::drawing::*;
 use super::labels;
 use super::pgf::{Argument, Event, Parser};
-use kurbo::{Affine, BezPath, Circle, PathEl, Rect, Shape};
+use kurbo::{Affine, BezPath, Circle, PathEl, Shape};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -267,17 +267,6 @@ fn object(body: &str) -> Result<Object> {
         return Err("unfinished object path".into());
     }
     Ok(paths.into())
-}
-
-fn rectangle(path: &BezPath) -> Option<Rect> {
-    let [PathEl::MoveTo(a), PathEl::LineTo(b), PathEl::LineTo(c), PathEl::LineTo(d), PathEl::ClosePath] =
-        path.elements()
-    else {
-        return None;
-    };
-    ((a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)
-        || (a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x))
-        .then(|| Rect::from_points(*a, *c))
 }
 
 struct Reader {

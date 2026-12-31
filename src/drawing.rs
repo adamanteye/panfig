@@ -1,4 +1,4 @@
-use kurbo::{Affine, BezPath, Rect};
+use kurbo::{Affine, BezPath, PathEl, Rect};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -22,6 +22,18 @@ pub struct Clip {
     pub path: BezPath,
     pub rule: FillRule,
     pub rectangle: Option<Rect>,
+}
+
+/// only axis-aligned rectangles can be represented by the host's clipping boxes.
+pub(super) fn rectangle(path: &BezPath) -> Option<Rect> {
+    let [PathEl::MoveTo(a), PathEl::LineTo(b), PathEl::LineTo(c), PathEl::LineTo(d), PathEl::ClosePath] =
+        path.elements()
+    else {
+        return None;
+    };
+    ((a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y)
+        || (a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x))
+        .then(|| Rect::from_points(*a, *c))
 }
 
 impl PartialEq for Clip {
