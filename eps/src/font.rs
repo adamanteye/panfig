@@ -1,0 +1,197 @@
+//! resolve standard PostScript faces and execute embedded Type 3 glyphs.
+use super::{
+    drawing::Path,
+    machine::{Value::*, Vm},
+    Result,
+};
+use kurbo::{Affine, Vec2};
+use std::rc::Rc;
+
+pub(super) const FACES: &[(u16, [u16; 256], &[u8])] =
+    include!("../../target/eps-fonts/faces.rs");
+
+fn face(name: &str) -> usize {
+    let family = if name.starts_with("Courier") {
+        8
+    } else if name.starts_with("Times")
+        || name.starts_with("Palatino")
+        || name.starts_with("Bookman")
+        || name.starts_with("NewCentury")
+    {
+        4
+    } else if name.starts_with("Symbol") {
+        return 12;
+    } else if name == "ZapfDingbats" {
+        return 13;
+    } else {
+        0
+    };
+    family
+        + usize::from(name.contains("Bold"))
+        + 2 * usize::from(name.contains("Italic") || name.contains("Oblique"))
+}
+
+impl Vm<'_> {
+    fn find_font(&mut self, name: Rc<str>) -> Result<usize> {
+        if let Some(id) = self.fonts.get(&name) {
+            return Ok(*id);
+        }
+        let id = self.dict()?;
+        self.define(id, "FontName".into(), Name(name.clone()))?;
+        let mat = self.array(Affine::scale(0.001).as_coeffs().map(Num).to_vec())?;
+        self.define(id, "FontMatrix".into(), mat)?;
+        self.fonts.insert(name, id);
+        Ok(id)
+    }
+    fn font_matrix(&self, id: usize) -> Result<Affine> {
+        let m = self.dicts[id].get("FontMatrix").ok_or("missing FontMatrix")?.clone();
+        self.matrix(m.array()?)
+    }
+    fn make_font(&mut self, id: usize, transform: Affine) -> Result<usize> {
+        let m = transform * self.font_matrix(id)?;
+        self.alloc(self.dicts[id].len() * 104)?;
+        let new = self.dict()?;
+        self.dicts[new] = self.dicts[id].clone();
+        let mat = self.array(m.as_coeffs().map(Num).to_vec())?;
+        self.define(new, "FontMatrix".into(), mat)?;
+        Ok(new)
+    }
+    fn glyph(&mut self, id: usize, mat: Affine, key: Rc<str>) -> Result<Vec2> {
+        // let the font's own BuildGlyph procedure select its character path.
+        let body = self.dicts[id]
+            .get("BuildGlyph")
+            .ok_or("missing Type 3 BuildGlyph")?
+            .clone();
+        let origin = self.drawing.state.path.current()?;
+        let stack = self.stack.len();
+        let level = self.drawing.saved.len();
+        self.save()?;
+        let s = &mut self.drawing.state;
+        s.ctm = s.ctm.with_translation(origin.to_vec2()) * mat;
+        s.path = Path::default();
+        self.advance = None;
+        self.stack.extend([Dict(id), Name(key)]);
+        self.execute(body)?;
+        // a glyph cannot consume the caller's operands or graphics state.
+        if self.stack.len() < stack || self.drawing.saved.len() != level + 1 {
+            return Err("unbalanced font procedure".into());
+        }
+        self.stack.truncate(stack);
+        self.restore()?;
+        let (x, y) = self.advance.take().ok_or("missing glyph advance")?;
+        Ok(mat.with_translation(Vec2::ZERO) * kurbo::Point::new(x, y)
+            - kurbo::Point::ORIGIN)
+    }
+
+    fn show(&mut self, op: &str) -> Result<()> {
+        let id = self.drawing.state.font.ok_or("font not set")?;
+        let mat = self.font_matrix(id)?;
+        let value = self.pop()?;
+        let delta = if self.dicts[id].contains_key("BuildGlyph") {
+            if op == "glyphshow" {
+                self.glyph(id, mat, value.name()?)?
+            } else {
+                let encoding =
+                    self.dicts[id].get("Encoding").ok_or("missing Encoding")?.clone();
+                let mut shift = Vec2::ZERO;
+                for &byte in value.bytes()?.iter() {
+                    let key = self.get(encoding.clone(), Num(byte.into()))?.name()?;
+                    let d = self.glyph(id, mat, key)?;
+                    self.move_text(d)?;
+                    shift += d;
+                }
+                return Ok(());
+            }
+        } else {
+            let name = self.dicts[id]
+                .get("FontName")
+                .ok_or("missing FontName")?
+                .clone()
+                .name()?;
+            let bytes = if op == "glyphshow" {
+                let key = value.name()?;
+                let code = match key.as_ref() {
+                    "space" => 32,
+                    "minus" | "hyphen" => 45,
+                    "period" => 46,
+                    "colon" => 58,
+                    "plus" => 43,
+                    _ if key.len() == 1 => key.as_bytes()[0],
+                    _ => return Err(format!("unknown glyph {key}")),
+                };
+                Rc::<[u8]>::from([code])
+            } else {
+                value.bytes()?
+            };
+            self.standard_text(
+                face(&name),
+                mat * Affine::scale(1000.),
+                &bytes,
+                op == "stringwidth",
+            )?
+        };
+        if op == "stringwidth" {
+            self.stack.extend([Num(delta.x), Num(delta.y)]);
+            Ok(())
+        } else {
+            self.move_text(delta)
+        }
+    }
+    fn move_text(&mut self, delta: Vec2) -> Result<()> {
+        let s = &mut self.drawing.state;
+        let p = s.ctm * (s.point()? + delta);
+        s.path.moveto(p);
+        Ok(())
+    }
+
+    pub fn text(&mut self, name: &str) -> Result<()> {
+        match name {
+            "findfont" => {
+                let key = self.pop()?.name()?;
+                let id = self.find_font(key)?;
+                self.stack.push(Dict(id));
+            }
+            "definefont" => {
+                let id = self.pop()?.dict()?;
+                let key = self.pop()?.name()?;
+                self.fonts.insert(key, id);
+                self.stack.push(Dict(id));
+            }
+            "scalefont" | "makefont" | "selectfont" => {
+                let t = if name == "makefont"
+                    || matches!(self.stack.last(), Some(Array(_)))
+                {
+                    let i = self.pop()?.array()?;
+                    self.matrix(i)?
+                } else {
+                    Affine::scale(self.num()?)
+                };
+                let operand = self.pop()?;
+                let id = if name == "selectfont" {
+                    self.find_font(operand.name()?)?
+                } else {
+                    operand.dict()?
+                };
+                let font = self.make_font(id, t)?;
+                if name == "selectfont" {
+                    self.drawing.state.font = Some(font)
+                } else {
+                    self.stack.push(Dict(font));
+                }
+            }
+            "setfont" => self.drawing.state.font = Some(self.pop()?.dict()?),
+            "currentfont" => {
+                self.stack.push(Dict(self.drawing.state.font.ok_or("font not set")?))
+            }
+            "setcachedevice" | "setcharwidth" => {
+                if name == "setcachedevice" {
+                    self.nums::<4>()?;
+                }
+                self.advance = Some(self.nums::<2>()?.into());
+            }
+            "show" | "stringwidth" | "glyphshow" => return self.show(name),
+            _ => return self.image(name),
+        }
+        Ok(())
+    }
+}

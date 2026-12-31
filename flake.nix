@@ -24,7 +24,7 @@
               (pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml)
               (pkgs.callPackage ./wasm-tools.nix { })
               pkgs.typst
-              pkgs.python3
+              (pkgs.python3.withPackages (ps: [ ps.fonttools ]))
               pkgs.git
             ];
             TYPST_FONT_PATHS = "${pkgs.dejavu_fonts}/share/fonts";
