@@ -1,7 +1,7 @@
 //! resolve standard PostScript faces and execute embedded Type 3 glyphs.
 use super::{
     drawing::Path,
-    machine::{Value::*, Vm},
+    machine::{Value, Value::*, Vm},
     Result,
 };
 use kurbo::{Affine, Vec2};
@@ -56,21 +56,42 @@ impl Vm<'_> {
         self.define(new, "FontMatrix".into(), mat)?;
         Ok(new)
     }
-    fn glyph(&mut self, id: usize, mat: Affine, key: Rc<str>) -> Result<Vec2> {
-        // let the font's own BuildGlyph procedure select its character path.
-        let body = self.dicts[id]
-            .get("BuildGlyph")
-            .ok_or("missing Type 3 BuildGlyph")?
-            .clone();
-        let origin = self.drawing.state.path.current()?;
+    fn glyph(
+        &mut self,
+        id: usize,
+        mat: Affine,
+        key: Value,
+        offset: Vec2,
+    ) -> Result<Vec2> {
+        let font = &self.dicts[id];
+        let (body, key) = match key {
+            Num(_) if font.contains_key("BuildChar") => (font["BuildChar"].clone(), key),
+            key => {
+                let body = font.get("BuildGlyph").ok_or("missing Type 3 BuildGlyph")?;
+                let name = if matches!(key, Num(_)) {
+                    let encoding = font.get("Encoding").ok_or("missing Encoding")?;
+                    self.get(encoding.clone(), key)?.name()?
+                } else {
+                    key.name()?
+                };
+                (body.clone(), Name(name))
+            }
+        };
+        // stringwidth is legal before the first moveto.
+        let origin = if self.drawing.measuring {
+            kurbo::Point::ORIGIN
+        } else {
+            self.drawing.state.path.current()?
+        };
         let stack = self.stack.len();
         let level = self.drawing.saved.len();
         self.save()?;
         let s = &mut self.drawing.state;
-        s.ctm = s.ctm.with_translation(origin.to_vec2()) * mat;
+        s.ctm =
+            s.ctm.with_translation(origin.to_vec2()) * Affine::translate(offset) * mat;
         s.path = Path::default();
-        self.advance = None;
-        self.stack.extend([Dict(id), Name(key)]);
+        let previous = self.advance.take();
+        self.stack.extend([Dict(id), key]);
         self.execute(body)?;
         // a glyph cannot consume the caller's operands or graphics state.
         if self.stack.len() < stack || self.drawing.saved.len() != level + 1 {
@@ -79,6 +100,7 @@ impl Vm<'_> {
         self.stack.truncate(stack);
         self.restore()?;
         let (x, y) = self.advance.take().ok_or("missing glyph advance")?;
+        self.advance = previous;
         Ok(mat.with_translation(Vec2::ZERO) * kurbo::Point::new(x, y)
             - kurbo::Point::ORIGIN)
     }
@@ -87,20 +109,19 @@ impl Vm<'_> {
         let id = self.drawing.state.font.ok_or("font not set")?;
         let mat = self.font_matrix(id)?;
         let value = self.pop()?;
-        let delta = if self.dicts[id].contains_key("BuildGlyph") {
+        let font = &self.dicts[id];
+        let delta = if font.contains_key("BuildGlyph") || font.contains_key("BuildChar") {
             if op == "glyphshow" {
-                self.glyph(id, mat, value.name()?)?
+                self.glyph(id, mat, Name(value.name()?), Vec2::ZERO)?
             } else {
-                let encoding =
-                    self.dicts[id].get("Encoding").ok_or("missing Encoding")?.clone();
+                let measuring = self.drawing.measuring;
+                self.drawing.measuring |= op == "stringwidth";
                 let mut shift = Vec2::ZERO;
                 for &byte in value.bytes()?.iter() {
-                    let key = self.get(encoding.clone(), Num(byte.into()))?.name()?;
-                    let d = self.glyph(id, mat, key)?;
-                    self.move_text(d)?;
-                    shift += d;
+                    shift += self.glyph(id, mat, Num(byte.into()), shift)?;
                 }
-                return Ok(());
+                self.drawing.measuring = measuring;
+                shift
             }
         } else {
             let name = self.dicts[id]
@@ -154,6 +175,14 @@ impl Vm<'_> {
             "definefont" => {
                 let id = self.pop()?.dict()?;
                 let key = self.pop()?.name()?;
+                // treating an embedded Type 1 or TrueType program as a built-in
+                // face would silently substitute outlines and widths.
+                if let Some(Num(kind)) = self.dicts[id].get("FontType") {
+                    if *kind != 3. {
+                        return Err(format!("unsupported embedded FontType {kind}"));
+                    }
+                }
+                self.alloc(104)?;
                 self.fonts.insert(key, id);
                 self.stack.push(Dict(id));
             }

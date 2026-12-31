@@ -104,6 +104,7 @@ pub(super) struct Drawing {
     pub saved: Vec<State>,
     pub text: bool,
     pub ended: bool,
+    pub measuring: bool,
     clips: usize,
     svg: String,
 }
@@ -121,6 +122,7 @@ impl Drawing {
             saved: vec![],
             text,
             ended: false,
+            measuring: false,
             clips: 0,
             svg,
         }
@@ -133,6 +135,10 @@ impl Drawing {
         self.state = State::new(self.page);
     }
     pub fn emit(&mut self, body: &str) -> Result<()> {
+        // stringwidth can run arbitrary glyph procedures without marking the page.
+        if self.measuring {
+            return Ok(());
+        }
         // a second page can start with a mark even if it lacks a final showpage.
         if self.ended {
             return Err("expected a single EPS page".into());
@@ -156,6 +162,12 @@ impl Drawing {
     pub fn paint(&mut self, op: &str) -> Result<()> {
         let s = &mut self.state;
         let clip = matches!(op, "clip" | "eoclip");
+        if self.measuring {
+            if !clip {
+                s.path = Path::default();
+            }
+            return Ok(());
+        }
         let rule = if op.starts_with("eo") { "evenodd" } else { "nonzero" };
         if clip {
             // nested clips intersect. keep SVG nesting within the host parser's limit.
