@@ -30,8 +30,21 @@
   assert.eq(measure(linked(picture(clip + stamp))), (width: 10pt, height: 10pt))
 }
 
+// standard named glyphs stay editable. gnuplot's Unicode symbols get paths.
+#show "−": it => { metadata("minus"); it }
+#show "1": it => { metadata("digit"); it }
+#show "<&>": it => { metadata("escaped"); it }
+#panfig(```eps
+%!PS-Adobe-3.0 EPSF-3.0
+%%BoundingBox: 0 0 100 20
+/Helvetica 12 selectfont 0 5 moveto
+/minus glyphshow /one glyphshow (<&>) show
+/uni03B1 glyphshow /uni2264 glyphshow /uni03C0 glyphshow
+```)
+
 // a multi-glyph label must be replaceable between the two geometry layers.
 #show "peak": it => { metadata("label"); it }
 #show image: it => { metadata("vector"); it }
 #panfig("fixtures/peak.eps")
-#context assert.eq(query(metadata).map(it => it.value), ("vector", "label", "vector"))
+#context assert.eq(query(metadata).map(it => it.value),
+  ("minus", "digit", "escaped", "vector", "label", "vector"))

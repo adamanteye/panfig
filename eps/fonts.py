@@ -8,6 +8,7 @@ import zlib
 from pathlib import Path
 from urllib.request import urlopen
 
+from fontTools.agl import toUnicode
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.ttLib import TTFont
 
@@ -29,19 +30,22 @@ def archive():
     return tarfile.open(path)
 
 
-def face(data):
+def face(data, symbolic):
     font = TTFont(io.BytesIO(data))
     glyphs = font.getGlyphSet()
     cmap = font.getBestCmap()
-    widths, paths = [], []
+    widths, paths, names = [], [], []
     for code in range(256):
-        name = cmap.get(code, ".notdef")
+        # reserve one unused Latin-1 control slot for the mathematical minus.
+        point = 0x2212 if code == 128 and not symbolic else code
+        name = cmap.get(point, ".notdef")
+        names.append(name)
         pen = SVGPathPen(glyphs, ntos=lambda x: str(round(x, 2)).removesuffix(".0"))
         if name != ".notdef":
             glyphs[name].draw(pen)
         widths.append(font["hmtx"][name][0])
         paths.append(pen.getCommands())
-    return font["head"].unitsPerEm, widths, zlib.compress("\n".join(paths).encode(), 9)
+    return font["head"].unitsPerEm, widths, zlib.compress("\n".join(paths).encode(), 9), names
 
 
 def build(destination):
@@ -65,9 +69,19 @@ def build(destination):
 
         out = Path(destination)
         for index, name in enumerate(faces):
-            units, widths, paths = face(read(name))
+            units, widths, paths, names = face(read(name), name.endswith(".otf"))
             (out / f"{index}.z").write_bytes(paths)
-            rows.append(f'({units}, {widths}, include_bytes!("{index}.z")),')
+            # all twelve Latin faces share the same PostScript character names.
+            encoding = index if name.endswith(".otf") else 0
+            if encoding == index:
+                (out / f"{index}.enc").write_text(" ".join(names))
+            if name.endswith("StandardSymbolsPS.otf"):
+                # the Adobe glyph list assigns some Greek names to mathematical variants.
+                greek = {"Delta": "Δ", "Omega": "Ω", "mu": "μ"}
+                symbols = [ord(greek.get(g, toUnicode(g)) or "\0") for g in names]
+                (out / "symbols.rs").write_text(str(symbols))
+            rows.append(f'Face {{ units: {units}, widths: {widths}, '
+                        f'paths: include_bytes!("{index}.z"), names: include_str!("{encoding}.enc") }},')
         (out / "faces.rs").write_text("&[\n" + "\n".join(rows) + "\n]")
 
 

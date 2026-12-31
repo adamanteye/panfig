@@ -1,5 +1,10 @@
 //! keep direct labels as text, and outline labels in linked graphics.
-use super::{drawing::matrix, font::FACES, machine::Vm, Result};
+use super::{
+    drawing::matrix,
+    font::{FACES, SYMBOL},
+    machine::Vm,
+    Result,
+};
 use flate2::read::ZlibDecoder;
 use kurbo::{Affine, Point, Vec2};
 use std::io::Read;
@@ -13,9 +18,9 @@ impl Vm<'_> {
         measure: bool,
     ) -> Result<Vec2> {
         self.tick(bytes.len())?;
-        let (units, widths, compressed) = &FACES[id];
-        let em = f64::from(*units);
-        let advance = |b: u8| f64::from(widths[b as usize]) / em;
+        let face = &FACES[id];
+        let em = f64::from(face.units);
+        let advance = |b: u8| f64::from(face.widths[b as usize]) / em;
         let width = bytes.iter().copied().map(advance).sum();
         let delta =
             mat.with_translation(Vec2::ZERO) * Point::new(width, 0.) - Point::ORIGIN;
@@ -28,7 +33,7 @@ impl Vm<'_> {
         let t = s.ctm.with_translation(origin.to_vec2()) * mat;
         // symbolic encodings are glyph indices, not Unicode. retain their original paths.
         if self.drawing.text
-            && id < 12
+            && id < SYMBOL
             && s.clips.is_empty()
             && bytes.iter().all(|b| *b >= 32)
         {
@@ -38,6 +43,7 @@ impl Vm<'_> {
                     b'&' => label.push_str("&amp;"),
                     b'<' => label.push_str("&lt;"),
                     b'>' => label.push_str("&gt;"),
+                    128 => label.push('−'),
                     _ => label.push(char::from(c)),
                 }
             }
@@ -50,7 +56,7 @@ impl Vm<'_> {
             if let std::collections::hash_map::Entry::Vacant(e) = self.outlines.entry(id)
             {
                 let mut data = String::new();
-                ZlibDecoder::new(*compressed)
+                ZlibDecoder::new(face.paths)
                     .read_to_string(&mut data)
                     .map_err(|e| e.to_string())?;
                 e.insert(data.split('\n').map(String::from).collect());

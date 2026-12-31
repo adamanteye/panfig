@@ -7,8 +7,15 @@ use super::{
 use kurbo::{Affine, Vec2};
 use std::rc::Rc;
 
-pub(super) const FACES: &[(u16, [u16; 256], &[u8])] =
-    include!(concat!(env!("OUT_DIR"), "/faces.rs"));
+pub(super) struct Face {
+    pub units: u16,
+    pub widths: [u16; 256],
+    pub paths: &'static [u8],
+    names: &'static str,
+}
+
+pub(super) const SYMBOL: usize = 12;
+pub(super) const FACES: &[Face] = include!(concat!(env!("OUT_DIR"), "/faces.rs"));
 
 fn face(name: &str) -> usize {
     let family = if name.starts_with("Courier") {
@@ -20,7 +27,7 @@ fn face(name: &str) -> usize {
     {
         4
     } else if name.starts_with("Symbol") {
-        return 12;
+        return SYMBOL;
     } else if name == "ZapfDingbats" {
         return 13;
     } else {
@@ -29,6 +36,31 @@ fn face(name: &str) -> usize {
     family
         + usize::from(name.contains("Bold"))
         + 2 * usize::from(name.contains("Italic") || name.contains("Oblique"))
+}
+
+// Matplotlib AFM files use Adobe glyph names. gnuplot also emits Unicode
+// names for individual Greek letters and mathematical operators.
+fn named(id: usize, key: &str) -> Result<(usize, u8)> {
+    const SYMBOLS: [u16; 256] = include!(concat!(env!("OUT_DIR"), "/symbols.rs"));
+    if let Some(n) = key
+        .strip_prefix("uni")
+        .filter(|s| s.len() == 4)
+        .and_then(|s| u16::from_str_radix(s, 16).ok())
+        .filter(|&n| n != 0)
+    {
+        if id < SYMBOL && (32..=255).contains(&n) {
+            return Ok((id, n as u8));
+        }
+        if let Some(code) = SYMBOLS.iter().position(|&v| v == n) {
+            return Ok((SYMBOL, code as u8));
+        }
+    }
+    for i in [id, SYMBOL] {
+        if let Some(code) = FACES[i].names.split(' ').position(|s| s == key) {
+            return Ok((i, code as u8));
+        }
+    }
+    Err(format!("unknown glyph {key}"))
 }
 
 impl Vm<'_> {
@@ -129,27 +161,14 @@ impl Vm<'_> {
                 .ok_or("missing FontName")?
                 .clone()
                 .name()?;
-            let bytes = if op == "glyphshow" {
-                let key = value.name()?;
-                let code = match key.as_ref() {
-                    "space" => 32,
-                    "minus" | "hyphen" => 45,
-                    "period" => 46,
-                    "colon" => 58,
-                    "plus" => 43,
-                    _ if key.len() == 1 => key.as_bytes()[0],
-                    _ => return Err(format!("unknown glyph {key}")),
-                };
-                Rc::<[u8]>::from([code])
+            let id = face(&name);
+            let em = mat * Affine::scale(1000.);
+            if op == "glyphshow" {
+                let (id, code) = named(id, &value.name()?)?;
+                self.standard_text(id, em, &[code], false)?
             } else {
-                value.bytes()?
-            };
-            self.standard_text(
-                face(&name),
-                mat * Affine::scale(1000.),
-                &bytes,
-                op == "stringwidth",
-            )?
+                self.standard_text(id, em, &value.bytes()?, op == "stringwidth")?
+            }
         };
         if op == "stringwidth" {
             self.stack.extend([Num(delta.x), Num(delta.y)]);
