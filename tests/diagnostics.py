@@ -40,10 +40,58 @@ def check_fit(directory):
             assert (directory / f"fit-{page + offset}.png").read_bytes() == expected
 
 
+def check_eps(directory):
+    entry = directory / "eps.typ"
+    source = r'''#import "/lib.typ": panfig
+#set page(width: 32pt, height: 32pt, margin: 0pt)
+#let reference = ```svg
+<svg xmlns="http://www.w3.org/2000/svg" width="32pt" height="32pt" viewBox="0 0 32 32">
+  <path d="M8 8h16v8H8z" fill="red"/>
+  <path d="M8 16h16v8H8z" fill="blue"/>
+</svg>
+```
+#let eps = ```eps
+%!PS-Adobe-3.0 EPSF-3.0
+%%BoundingBox: 0 0 40 40
+%%HiResBoundingBox: 0 0 32 32
+/box 5 dict dup begin
+  /FontType 3 def /FontMatrix [.001 0 0 .001 0 0] def
+  /BuildGlyph { pop pop 1000 0 setcharwidth 0 0 1000 1000 rectfill } bind def
+  /BuildChar { pop /sq 1 index /BuildGlyph get exec } bind def
+end definefont pop
+/box 8 selectfont
+(AB) stringwidth pop /w exch def
+gsave 8 8 translate 0 1 1 0 setcmykcolor
+0 8 w 8 rectclip
+0 8 16 { 0 8 24 rectfill } for
+grestore
+0 0 1 setrgbcolor
+8 8 moveto (A) show /sq glyphshow
+showpage
+```
+#let raster = ```eps
+%!PS-Adobe-3.0 EPSF-3.0
+%%BoundingBox: 0 0 32 32
+8 8 translate
+16 16 8 [1 0 0 -1 0 16] { currentfile 48 string readhexstring pop } false 3 colorimage
+PIXELS
+```
+#page(image(bytes(reference.text)))
+#page(panfig(eps))
+#page(panfig(raster))'''
+    entry.write_text(source.replace("PIXELS", "ff0000" * 128 + "\n" + "0000ff" * 128))
+    run(["typst", "compile", "--root", ROOT, "--ppi", "72", entry, directory / "eps-{p}.png"], check=True)
+    # compare the actual pixels, including the Type 3 baseline, clip and raster row order.
+    expected = (directory / "eps-1.png").read_bytes()
+    for page in (2, 3):
+        assert (directory / f"eps-{page}.png").read_bytes() == expected
+
+
 def main():
     with TemporaryDirectory(dir=ROOT / "target") as work:
         directory = Path(work)
         check_fit(directory)
+        check_eps(directory)
         entry = directory / "main.typ"
         # resolve the example's public package import to the current checkout.
         manifest = tomllib.loads((ROOT / "typst.toml").read_text())["package"]
@@ -71,12 +119,21 @@ def main():
         source.write_text("let x = 1")
         (directory / "img.svg").write_text('<svg width="-1pt" height="1pt"/>')
         header = "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 20\n"
-        (directory / "two.eps").write_text(header + "showpage showpage\n")
-        (directory / "broken.eps").write_text(header + "nosuchoperator\n")
+        # malformed programs should report an EPS diagnostic through the plugin ABI.
+        invalid = [
+            ("showpage showpage", "expected a single EPS page"),
+            ("nosuchoperator", "nosuchoperator"),
+            ("/f { f } def f", "EPS recursion limit"),
+            ("1 1 20000 {} for", "EPS stack limit"),
+            ("0 0 1 {} for", "zero increment"),
+            ("{ 0 0 moveto", "unterminated procedure"),
+            ("1e100 0 moveto", "EPS number out of range"),
+            ("1 1 8 matrix {} image", "stack underflow"),
+            ("1 1 8 matrix { currentfile 1 string readhexstring pop } image\ng", "invalid EPS hex string"),
+            ("/F << /FontType 42 >> definefont", "unsupported embedded FontType 42"),
+        ]
         cases = [
             ('#panfig("%!PS-Adobe-3.0 EPSF-3.0")', "%%BoundingBox"),
-            ('#panfig("two.eps")', "expected a single EPS page"),
-            ('#panfig("broken.eps")', "nosuchoperator"),
             ('#panfig("input.cetz", preamble: "")', "unexpected argument: preamble"),
             ('#panfig("input.cetz", load: (:))', "unexpected argument: load"),
             (
@@ -98,6 +155,10 @@ def main():
                 "invalid intrinsic dimensions",
             ),
         ]
+        for index, (program, message) in enumerate(invalid):
+            name = f"bad-{index}.eps"
+            (directory / name).write_text(header + program + "\n")
+            cases.append((f'#panfig("{name}")', message))
         for body, expected in cases:
             entry.write_text('#import "/lib.typ": panfig\n' + body)
             result = run(
