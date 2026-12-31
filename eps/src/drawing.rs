@@ -88,7 +88,7 @@ impl State {
 
 pub(super) fn inverse(m: Affine) -> Result<Affine> {
     // user coordinates cannot be recovered from a singular transform.
-    if m.determinant() == 0. {
+    if m.determinant() == 0. || !m.inverse().is_finite() {
         return Err("singular EPS transform".into());
     }
     Ok(m.inverse())
@@ -127,9 +127,9 @@ impl Drawing {
             svg,
         }
     }
-    pub fn finish(mut self) -> Result<Vec<u8>> {
+    pub fn finish(mut self) -> Vec<u8> {
         self.svg.push_str("</svg>");
-        Ok(self.svg.into_bytes())
+        self.svg.into_bytes()
     }
     pub fn reset(&mut self) {
         self.state = State::new(self.page);

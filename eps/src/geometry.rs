@@ -164,13 +164,16 @@ impl Vm<'_> {
                 }
                 self.stack.extend([number(p.x)?, number(p.y)?]);
             }
-            _ => return self.text(name),
+            // show also updates the current path.
+            _ => self.text(name)?,
         }
         // every path eventually becomes an SVG string. cap it before formatting.
         let s = &self.drawing.state;
         if s.path.data.elements().len() > 200_000
-            || !s.ctm.is_finite()
-            || s.path.at.is_some_and(|p| !p.is_finite())
+            || !s.ctm.as_coeffs().iter().all(|&v| (v as f32).is_finite())
+            || s.path
+                .at
+                .is_some_and(|p| !(p.x as f32).is_finite() || !(p.y as f32).is_finite())
         {
             return Err("invalid or oversized EPS path".into());
         }

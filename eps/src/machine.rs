@@ -23,9 +23,9 @@ pub(super) enum Value {
 use Value::*;
 
 pub(super) fn number(n: f64) -> Result<Value> {
-    // non-finite coordinates would make the resulting SVG silently lose geometry.
-    if !n.is_finite() {
-        return Err("non-finite EPS number".into());
+    // the downstream renderer represents coordinates in single precision.
+    if !(n as f32).is_finite() {
+        return Err("EPS number out of range".into());
     }
     Ok(Num(n))
 }
@@ -125,7 +125,7 @@ impl<'a> Vm<'a> {
         while let Some(v) = self.input.next(0, &mut tokens)? {
             self.step(v)?;
         }
-        self.drawing.finish()
+        Ok(self.drawing.finish())
     }
 
     // charge allocations separately from instructions: a short loop can create
@@ -135,6 +135,10 @@ impl<'a> Vm<'a> {
         Ok(())
     }
     pub fn tick(&mut self, n: usize) -> Result<()> {
+        // even a for loop with an empty body can grow the operand stack.
+        if self.stack.len() > 16384 {
+            return Err("EPS stack limit".into());
+        }
         self.left = self.left.checked_sub(n).ok_or("EPS instruction limit")?;
         Ok(())
     }
@@ -208,10 +212,6 @@ impl<'a> Vm<'a> {
     }
     fn step(&mut self, v: Value) -> Result<()> {
         self.tick(1)?;
-        // keep the operand stack bounded even for loops without any drawing.
-        if self.stack.len() > 16384 {
-            return Err("EPS stack limit".into());
-        }
         if let Op(name) = v {
             if let Some((_, v)) = self.lookup(&name) {
                 self.execute(v)?

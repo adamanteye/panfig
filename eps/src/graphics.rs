@@ -28,6 +28,7 @@ impl Vm<'_> {
                 let Save(at) = self.pop()? else {
                     return Err("expected save object".into());
                 };
+                // a save object becomes invalid once its state has been popped.
                 if at >= self.drawing.saved.len() {
                     return Err("invalid restore".into());
                 }
@@ -36,6 +37,7 @@ impl Vm<'_> {
             }
             "initgraphics" => self.drawing.reset(),
             "showpage" | "copypage" => {
+                // the EPS protocol can return only a single page.
                 if self.drawing.ended {
                     return Err("expected a single EPS page".into());
                 }
@@ -62,6 +64,8 @@ impl Vm<'_> {
             "setdash" => {
                 let phase = self.num()?;
                 let id = self.pop()?.array()?;
+                // a dash array is copied into every stroked path.
+                self.tick(self.arrays[id].len())?;
                 let values = &self.arrays[id];
                 if values.len() > 256 {
                     return Err("dash pattern limit".into());

@@ -96,7 +96,7 @@ impl Vm<'_> {
                 self.stack.truncate(n);
                 return Ok(());
             }
-            "counttomark" => Num((self.stack.len() - 1 - self.mark()?) as f64),
+            "counttomark" => Num((self.stack.len() - self.mark()? - 1) as f64),
             "]" | ">>" => {
                 let start = self.mark()?;
                 let items = self.stack.split_off(start + 1);
@@ -156,6 +156,7 @@ impl Vm<'_> {
                 return Ok(());
             }
             "end" => {
+                // the bottom dictionary is the permanent user dictionary.
                 if self.scopes.len() == 1 {
                     return Err("dictionary stack underflow".into());
                 }

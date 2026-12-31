@@ -16,6 +16,7 @@ impl Vm<'_> {
             }
             "readhexstring" => {
                 let len = self.pop()?.bytes()?.len();
+                // the only stream exposed to PostScript is the input cursor.
                 if !matches!(self.pop()?, File) {
                     return Err("expected currentfile".into());
                 }
@@ -54,6 +55,7 @@ impl Vm<'_> {
         while buf.len() < len {
             self.execute(source.clone())?;
             let chunk = self.pop()?.bytes()?;
+            // continuing without input would repeat the source indefinitely.
             if chunk.is_empty() {
                 return Err("empty image data".into());
             }
