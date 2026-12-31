@@ -76,14 +76,25 @@ showpage
 16 16 8 [1 0 0 -1 0 16] { currentfile 48 string readhexstring pop } false 3 colorimage
 PIXELS
 ```
+#let clipped = ```eps
+%!PS-Adobe-3.0 EPSF-3.0
+%%BoundingBox: 0 0 32 32
+gsave
+0 16 24 16 rectclip 8 8 24 16 rectclip
+/Helvetica 10 selectfont 0 0 moveto (stamp) show
+grestore
+0 0 1 setrgbcolor 8 8 16 8 rectfill
+```
+#show "stamp": box(width: 32pt, height: 32pt, fill: rgb("#ff0000"))
 #page(image(bytes(reference.text)))
 #page(panfig(eps))
-#page(panfig(raster))'''
+#page(panfig(raster))
+#page(panfig(clipped))'''
     entry.write_text(source.replace("PIXELS", "ff0000" * 128 + "\n" + "0000ff" * 128))
     run(["typst", "compile", "--root", ROOT, "--ppi", "72", entry, directory / "eps-{p}.png"], check=True)
-    # compare the actual pixels, including the Type 3 baseline, clip and raster row order.
+    # check the Type 3 baseline, raster row order and nested clips around a replaced label.
     expected = (directory / "eps-1.png").read_bytes()
-    for page in (2, 3):
+    for page in (2, 3, 4):
         assert (directory / f"eps-{page}.png").read_bytes() == expected
 
 

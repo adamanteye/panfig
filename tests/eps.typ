@@ -30,22 +30,35 @@
   assert.eq(measure(linked(picture(clip + stamp))), (width: 10pt, height: 10pt))
 }
 
-// standard named glyphs stay editable. gnuplot's Unicode symbols get paths.
+// standard encodings and gnuplot's named symbols must reach native show rules.
 #show "−": it => { metadata("minus"); it }
 #show "1": it => { metadata("digit"); it }
 #show "<&>": it => { metadata("escaped"); it }
+#show "α": it => { metadata("alpha"); it }
+#show "≤": it => { metadata("relation"); it }
+#show "π": it => { metadata("pi"); it }
+#show "γδ": it => { metadata("symbol"); it }
+#show "✓": it => { metadata("dingbat"); it }
 #panfig(```eps
 %!PS-Adobe-3.0 EPSF-3.0
-%%BoundingBox: 0 0 100 20
+%%BoundingBox: 0 0 140 20
 /Helvetica 12 selectfont 0 5 moveto
 gsave 6 array currentmatrix nulldevice setmatrix (1) show grestore
 /minus glyphshow /one glyphshow (<&>) show
 /uni03B1 glyphshow /uni2264 glyphshow /uni03C0 glyphshow
+/Symbol 12 selectfont (gd) show
+/ZapfDingbats 12 selectfont <33> show
 ```)
 
 // a multi-glyph label must be replaceable between the two geometry layers.
 #show "peak": it => { metadata("label"); it }
 #show image: it => { metadata("vector"); it }
 #panfig("fixtures/peak.eps")
+#for prefix in ("", "\\relax ") {
+  let stamp = "\\pgftext[left,bottom]{\\includegraphics[width=40bp]{peak.eps}}"
+  panfig(prefix + "\\begin{pgfpicture}" + stamp + "\\end{pgfpicture}",
+    resolve: p => path("fixtures/" + p))
+}
 #context assert.eq(query(metadata).map(it => it.value),
-  ("minus", "digit", "escaped", "vector", "label", "vector"))
+  ("minus", "digit", "escaped", "alpha", "relation", "pi", "symbol", "dingbat")
+    + ("vector", "label", "vector") * 3)
