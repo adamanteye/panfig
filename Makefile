@@ -12,12 +12,9 @@ wasm:
 		-o panfig.wasm target/$(WASM_TARGET)/release/panfig.wasm
 
 eps:
+	python3 eps/fonts.py
 	cargo build --locked --release -p panfig-eps --target $(WASM_TARGET)
-	# drop pscat's browser API and keep only the Typst plugin entry point.
-	wasm-metadce $(WASM_FEATURES) -f eps/exports.json \
-		target/$(WASM_TARGET)/release/panfig_eps.wasm -o target/eps.wasm
-	wasm-opt -O3 $(WASM_FEATURES) target/eps.wasm -o eps.wasm
-	python3 eps/notices.py
+	wasm-opt -O3 $(WASM_FEATURES) -o eps.wasm target/$(WASM_TARGET)/release/panfig_eps.wasm
 
 tex:
 	python3 tex/build.py

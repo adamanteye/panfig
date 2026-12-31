@@ -39,7 +39,7 @@ stdenvNoCC.mkDerivation {
   nativeBuildInputs = [ autoPatchelfHook ];
   buildInputs = [ stdenv.cc.cc.lib ];
   installPhase = ''
-    install -Dm755 -t "$out/bin" binaryen-*/bin/{wasm-merge,wasm-metadce,wasm-opt} \
+    install -Dm755 -t "$out/bin" binaryen-*/bin/{wasm-merge,wasm-opt} \
       wabt-*/bin/{wasm2wat,wat2wasm,wasm-validate,wasm-objdump}
   '';
 }

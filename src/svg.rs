@@ -12,7 +12,6 @@ type Element<'a> = Node<'a, 'a>;
 pub enum Origin {
     Svg,
     Tex,
-    Eps,
 }
 
 fn opening<'a>(source: &'a str, n: Element) -> &'a str {
@@ -122,24 +121,6 @@ impl<'a> Paint<'a> {
     }
 }
 
-// pscat emits the pen position of every glyph, even for a single show string.
-// let Typst shape a contiguous label starting at the original baseline origin.
-fn eps_start(xs: &str, em: f64) -> Option<f64> {
-    let mut positions = xs.split_ascii_whitespace();
-    let start = number(positions.next()?)?;
-    let mut prev = start;
-    for position in positions {
-        let x = number(position)?;
-        // separate labels on one baseline can share a text element. collapsing
-        // gaps or reversed runs would silently move them, so keep those in SVG.
-        if x <= prev || x - prev > 1.2 * em {
-            return None;
-        }
-        prev = x;
-    }
-    Some(start)
-}
-
 fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, origin: Origin) -> Option<Value> {
     paint.apply(n, &["x", "y", "data-panfig-label"])?;
     // a positioned tspan is common in single-line Inkscape labels.
@@ -162,11 +143,7 @@ fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, origin: Origin) -> Optio
             .or_else(|| n.attribute(key))
             .unwrap_or("0")
     };
-    let x = if origin == Origin::Eps {
-        eps_start(coord("x"), length(paint.get("font-size", "16"))?)?
-    } else {
-        length(coord("x"))?
-    };
+    let x = length(coord("x"))?;
     let y = length(coord("y"))?;
     let [a, b, c, d, _, _] = paint.matrix.as_coeffs();
     let (sx, sy) = (a.hypot(b), c.hypot(d));
@@ -231,18 +208,11 @@ fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, origin: Origin) -> Optio
     if size <= 0. {
         return None;
     }
-    // the EPS recorder supplies browser font aliases. lifted labels inherit the
-    // document family without requesting unavailable CSS generic font names.
-    let font =
-        paint
-            .props
-            .get("font-family")
-            .filter(|_| origin != Origin::Eps)
-            .map(|s| {
-                s.split(',')
-                    .map(|s| s.trim().trim_matches(['\'', '"']))
-                    .collect::<Vec<_>>()
-            });
+    let font = paint.props.get("font-family").map(|s| {
+        s.split(',')
+            .map(|s| s.trim().trim_matches(['\'', '"']))
+            .collect::<Vec<_>>()
+    });
     Some(json!({
         "kind": "text",
         "at": at,

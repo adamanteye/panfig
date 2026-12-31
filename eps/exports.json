@@ -1,4 +1,0 @@
-[
-  {"name": "memory", "export": "memory", "root": true},
-  {"name": "read_eps", "export": "read_eps", "root": true}
-]

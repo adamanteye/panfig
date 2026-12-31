@@ -53,7 +53,6 @@ fn json(value: &impl serde::Serialize) -> Result<Vec<u8>, String> {
 pub fn read_svg(data: &[u8], origin: &[u8]) -> Result<Vec<u8>, String> {
     let origin = match origin {
         b"tex" => svg::Origin::Tex,
-        b"eps" => svg::Origin::Eps,
         _ => svg::Origin::Svg,
     };
     svg::read(source(data)?, origin)
