@@ -46,7 +46,7 @@
 gsave 6 array currentmatrix nulldevice setmatrix (1) show grestore
 /minus glyphshow /one glyphshow (<&>) show
 /uni03B1 glyphshow /uni2264 glyphshow /uni03C0 glyphshow
-/Symbol 12 selectfont (gd) show
+/Symbol findfont [12 0 2 12 0 0] makefont setfont (gd) show
 /ZapfDingbats 12 selectfont <33> show
 ```)
 

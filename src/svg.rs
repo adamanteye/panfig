@@ -120,6 +120,21 @@ impl<'a> Paint<'a> {
             .parse()
             .ok()
     }
+
+    // place-box applies scale, horizontal skew and rotation, in that order.
+    // gnuplot creates Symbol-Oblique by shearing the font matrix.
+    fn placement(&self) -> Option<[f64; 4]> {
+        let [a, b, c, d, _, _] = self.matrix.as_coeffs();
+        let sx = a.hypot(b);
+        let sy = self.matrix.determinant() / sx;
+        let shear = (a * c + b * d) / (sx * sy);
+        // singular transforms cannot produce a finite native text or image box.
+        if !sy.is_finite() || !shear.is_finite() {
+            return None;
+        }
+        let shear = if shear.abs() < 1e-12 { 0. } else { shear };
+        Some([sx, sy, shear, b.atan2(a).to_degrees()])
+    }
 }
 
 fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, origin: Origin) -> Option<Value> {
@@ -146,17 +161,11 @@ fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, origin: Origin) -> Optio
     };
     let x = length(coord("x"))?;
     let y = length(coord("y"))?;
-    let [a, b, c, d, _, _] = paint.matrix.as_coeffs();
-    let (sx, sy) = (a.hypot(b), c.hypot(d));
-    if sx <= 0.
-        || sy <= 0.
-        || (a * c + b * d).abs() > sx * sy * 1e-8
-        || paint.get("stroke", "none") != "none"
-    {
+    let [sx, sy, shear, angle] = paint.placement()?;
+    // outlined text requires SVG's stroke painter.
+    if paint.get("stroke", "none") != "none" {
         return None;
     }
-    let sy = sy.copysign(a * d - b * c);
-    let angle = b.atan2(a).to_degrees();
     let pt = paint.matrix * kurbo::Point::new(x, y);
     let at = [pt.x, pt.y];
     let c = paint.color("fill", "black")?;
@@ -172,6 +181,7 @@ fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, origin: Origin) -> Optio
             "at": at,
             "color": color,
             "scale": [snap(sx), snap(sy)],
+            "shear": shear,
             "angle": angle,
         }));
     }
@@ -219,6 +229,7 @@ fn text_layer<'a>(n: Element<'a>, mut paint: Paint<'a>, origin: Origin) -> Optio
         "at": at,
         "anchor": anchor,
         "scale": [1., sy / sx],
+        "shear": shear,
         "angle": angle,
         "runs": [{"text": text, "bold": bold, "italic": italic, "fill": color}],
         "size": size,
@@ -245,12 +256,10 @@ fn embedded_eps<'a>(n: Element<'a>, mut paint: Paint<'a>) -> Option<Value> {
     )?;
     let coord = |key| length(n.attribute(key)?);
     let at = paint.matrix * kurbo::Point::new(coord("x")?, coord("y")?);
-    let [a, b, c, d, _, _] = paint.matrix.as_coeffs();
-    let sx = a.hypot(b);
-    let sy = paint.matrix.determinant() / sx;
+    let [sx, sy, shear, angle] = paint.placement()?;
     let (width, height) = (coord("width")?, coord("height")?);
-    // singular image placements have no area. avoid constructing an invalid Typst box.
-    if !sy.is_finite() || sy == 0. || width <= 0. || height <= 0. {
+    // the host needs positive intrinsic dimensions to scale an EPS viewport.
+    if width <= 0. || height <= 0. {
         return None;
     }
     Some(json!({
@@ -258,8 +267,7 @@ fn embedded_eps<'a>(n: Element<'a>, mut paint: Paint<'a>) -> Option<Value> {
         "file": file,
         "width": width, "height": height,
         "at": [at.x, at.y], "anchor": "north-west",
-        "angle": b.atan2(a).to_degrees(), "scale": [sx, sy],
-        "shear": (a * c + b * d) / (sx * sy),
+        "angle": angle, "scale": [sx, sy], "shear": shear,
     }))
 }
 
@@ -399,7 +407,15 @@ impl<'a> Slices<'a> {
                 if rect.is_zero_area() {
                     return;
                 }
-                layer["clip"] = json!([rect.x0, rect.y0, rect.width(), rect.height()]);
+                // the outer canvas already clips the entire viewport.
+                if rect.x0 > 0.
+                    || rect.y0 > 0.
+                    || rect.x1 < self.rect[2]
+                    || rect.y1 < self.rect[3]
+                {
+                    layer["clip"] =
+                        json!([rect.x0, rect.y0, rect.width(), rect.height()]);
+                }
             }
             self.flush();
             self.layers.push(layer);
