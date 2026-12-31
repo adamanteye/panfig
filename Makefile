@@ -12,9 +12,9 @@ wasm:
 		-o panfig.wasm target/$(WASM_TARGET)/release/panfig.wasm
 
 eps:
-	python3 eps/fonts.py
 	cargo build --locked --release -p panfig-eps --target $(WASM_TARGET)
 	wasm-opt -O3 $(WASM_FEATURES) -o eps.wasm target/$(WASM_TARGET)/release/panfig_eps.wasm
+	python3 eps/fonts.py --notices
 
 tex:
 	python3 tex/build.py

@@ -8,7 +8,7 @@ use kurbo::{Affine, Vec2};
 use std::rc::Rc;
 
 pub(super) const FACES: &[(u16, [u16; 256], &[u8])] =
-    include!("../../target/eps-fonts/faces.rs");
+    include!(concat!(env!("OUT_DIR"), "/faces.rs"));
 
 fn face(name: &str) -> usize {
     let family = if name.starts_with("Courier") {

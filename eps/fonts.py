@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import sys
 import tarfile
 import zlib
 from pathlib import Path
@@ -43,7 +44,7 @@ def face(data):
     return font["head"].unitsPerEm, widths, zlib.compress("\n".join(paths).encode(), 9)
 
 
-def build():
+def build(destination):
     CACHE.mkdir(parents=True, exist_ok=True)
     faces = [f"Liberation{family}-{style}.ttf"
              for family in ("Sans", "Serif", "Mono")
@@ -54,17 +55,21 @@ def build():
         def read(name):
             return package.extractfile(ARCHIVE + "/fonts/" + name).read()
 
+        if destination == "--notices":
+            notices = [f"Glyph outlines and advance widths extracted from {ARCHIVE} font assets.",
+                       "https://github.com/PSCatLabs/pscat", *faces]
+            for name in ("LICENSE", "base35/URW-symbols/LICENSE.md", "base35/URW-symbols/LICENSE.OFL"):
+                notices.append(read(name).decode())
+            (ROOT / "pscat.LICENSE").write_text("\n\n".join(notices))
+            return
+
+        out = Path(destination)
         for index, name in enumerate(faces):
             units, widths, paths = face(read(name))
-            (CACHE / f"{index}.z").write_bytes(paths)
+            (out / f"{index}.z").write_bytes(paths)
             rows.append(f'({units}, {widths}, include_bytes!("{index}.z")),')
-        (CACHE / "faces.rs").write_text("&[\n" + "\n".join(rows) + "\n]")
-        notices = [f"Glyph outlines and advance widths extracted from {ARCHIVE} font assets.",
-                   "https://github.com/PSCatLabs/pscat", *faces]
-        for name in ("LICENSE", "base35/URW-symbols/LICENSE.md", "base35/URW-symbols/LICENSE.OFL"):
-            notices.append(read(name).decode())
-        (ROOT / "pscat.LICENSE").write_text("\n\n".join(notices))
+        (out / "faces.rs").write_text("&[\n" + "\n".join(rows) + "\n]")
 
 
 if __name__ == "__main__":
-    build()
+    build(sys.argv[1])
