@@ -600,7 +600,6 @@ name = "panfig-eps"
 version = "0.2.0"
 dependencies = [
  "base64",
- "flate2",
  "kurbo",
  "png",
  "wasm-minimal-protocol 0.2.1",

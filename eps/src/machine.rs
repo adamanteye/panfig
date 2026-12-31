@@ -39,7 +39,6 @@ pub(super) struct Vm<'a> {
     pub dicts: Vec<DictMap>,
     pub arrays: Vec<Vec<Value>>,
     pub fonts: HashMap<Rc<str>, usize>,
-    pub outlines: HashMap<usize, Vec<String>>,
     pub drawing: Drawing,
     pub advance: Option<(f64, f64)>,
     left: usize,
@@ -103,7 +102,7 @@ impl Value {
 }
 
 impl<'a> Vm<'a> {
-    pub fn new(data: &'a [u8], rect: [f64; 4], text: bool) -> Self {
+    pub fn new(data: &'a [u8], rect: [f64; 4]) -> Self {
         Self {
             input: Input { rest: data },
             stack: vec![],
@@ -111,8 +110,7 @@ impl<'a> Vm<'a> {
             dicts: vec![DictMap::new()],
             arrays: vec![],
             fonts: HashMap::new(),
-            outlines: HashMap::new(),
-            drawing: Drawing::new(rect, text),
+            drawing: Drawing::new(rect),
             advance: None,
             left: 5_000_000,
             depth: 0,

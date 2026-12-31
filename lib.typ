@@ -171,8 +171,8 @@
     (source, if is-file { lower(source.split(".").last()) }, is-file)
   }
 
-  // keep the PostScript interpreter and fonts out of non-EPS compilations.
-  let eps(data, mode) = plugin("eps.wasm").read_eps(data, bytes(mode))
+  // keep the PostScript interpreter out of non-EPS compilations.
+  let eps(data) = plugin("eps.wasm").read_eps(data)
 
   /// import PGF, TikZ, SVG or single-page EPS from a filename, path, raw block, string or bytes.
   let import-figure(format: auto, resolve: none,
@@ -199,7 +199,7 @@
     // keep the requested filename for TeX, but supply drawable SVG bytes to both backends.
     let linked(name) = {
       let data = resource(name)
-      if lower(name).ends-with(".eps") { eps(data, "paths") } else { data }
+      if lower(name).ends-with(".eps") { eps(data) } else { data }
     }
     let inputs = (:)
     let input = if type(source) == path { read(source, encoding: none) } else { bytes(source) }
@@ -216,7 +216,7 @@
     let host-labels = (:)
     let warnings = ()
     let doc = if format in ("svg", "eps") {
-      if format == "eps" { input = eps(input, "text") }
+      if format == "eps" { input = eps(input) }
       json(wasm.read_svg(input, bytes(format)))
     } else {
       let read-pgf(files) = typwire.decode(wasm.read_pgf(input, typwire.encode(files)))

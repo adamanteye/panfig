@@ -9,13 +9,15 @@ use std::rc::Rc;
 
 pub(super) struct Face {
     pub units: u16,
-    pub widths: [u16; 256],
-    pub paths: &'static [u8],
+    pub widths: &'static [u16; 256],
+    pub chars: &'static [u16; 256],
     names: &'static str,
 }
 
 pub(super) const SYMBOL: usize = 12;
-pub(super) const FACES: &[Face] = include!(concat!(env!("OUT_DIR"), "/faces.rs"));
+const DINGBATS: usize = 13;
+include!("../encoding.rs");
+include!("../metrics.rs");
 
 fn face(name: &str) -> usize {
     let family = if name.starts_with("Courier") {
@@ -29,7 +31,7 @@ fn face(name: &str) -> usize {
     } else if name.starts_with("Symbol") {
         return SYMBOL;
     } else if name == "ZapfDingbats" {
-        return 13;
+        return DINGBATS;
     } else {
         0
     };
@@ -41,22 +43,21 @@ fn face(name: &str) -> usize {
 // Matplotlib AFM files use Adobe glyph names. gnuplot also emits Unicode
 // names for individual Greek letters and mathematical operators.
 fn named(id: usize, key: &str) -> Result<(usize, u8)> {
-    const SYMBOLS: [u16; 256] = include!(concat!(env!("OUT_DIR"), "/symbols.rs"));
     if let Some(n) = key
         .strip_prefix("uni")
         .filter(|s| s.len() == 4)
         .and_then(|s| u16::from_str_radix(s, 16).ok())
         .filter(|&n| n != 0)
     {
-        if id < SYMBOL && (32..=255).contains(&n) {
-            return Ok((id, n as u8));
-        }
-        if let Some(code) = SYMBOLS.iter().position(|&v| v == n) {
-            return Ok((SYMBOL, code as u8));
+        for i in [id, SYMBOL, DINGBATS] {
+            if let Some(code) = FACES[i].chars.iter().position(|&v| v == n) {
+                return Ok((i, code as u8));
+            }
         }
     }
     for i in [id, SYMBOL] {
-        if let Some(code) = FACES[i].names.split(' ').position(|s| s == key) {
+        if let Some(code) = FACES[i].names.split_ascii_whitespace().position(|s| s == key)
+        {
             return Ok((i, code as u8));
         }
     }

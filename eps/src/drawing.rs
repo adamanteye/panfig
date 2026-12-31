@@ -104,7 +104,6 @@ pub(super) struct Drawing {
     pub state: State,
     pub page: Affine,
     pub saved: Vec<State>,
-    pub text: bool,
     pub ended: bool,
     pub measuring: bool,
     clips: usize,
@@ -112,7 +111,7 @@ pub(super) struct Drawing {
 }
 
 impl Drawing {
-    pub fn new([x, y, r, t]: [f64; 4], text: bool) -> Self {
+    pub fn new([x, y, r, t]: [f64; 4]) -> Self {
         let (w, h) = (r - x, t - y);
         let page = Affine::new([1., 0., 0., -1., -x, t]);
         let svg = format!(
@@ -122,7 +121,6 @@ impl Drawing {
             page,
             state: State::new(page),
             saved: vec![],
-            text,
             ended: false,
             measuring: false,
             clips: 0,

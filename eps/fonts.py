@@ -1,89 +1,92 @@
-"""extract widths and compact glyph outlines, without compiling the pscat interpreter."""
+"""regenerate the checked-in width and encoding tables with python3 eps/fonts.py PATH_TO_CRATE."""
 
 import hashlib
 import io
 import sys
 import tarfile
-import zlib
+import textwrap
 from pathlib import Path
-from urllib.request import urlopen
 
 from fontTools.agl import toUnicode
-from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parents[1]
-CACHE = ROOT / "target" / "eps-fonts"
 ARCHIVE = "pscat-0.8.0"
 SHA256 = "5e6c263d40822daecf2d514506756bf88a538b28b93a010feb9ff8144fb86cfc"
 
 
-def archive():
-    # the same release supplies the OFL notices and the original font assets.
-    path = CACHE / (ARCHIVE + ".crate")
-    if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != SHA256:
-        with urlopen("https://static.crates.io/crates/pscat/" + path.name, timeout=120) as response:
-            data = response.read()
-        if hashlib.sha256(data).hexdigest() != SHA256:
-            raise ValueError("font archive checksum mismatch")
-        path.write_bytes(data)
-    return tarfile.open(path)
+def symbol(name):
+    # prefer Greek letters and Unicode math pieces over Adobe private use codes.
+    aliases = {
+        "Delta": "Δ", "Omega": "Ω", "mu": "μ", "angleleft": "⟨", "angleright": "⟩",
+        "radicalex": "⎷", "arrowvertex": "⏐", "arrowhorizex": "⎯", "integralex": "⎮",
+        "apple": "�",
+    }
+    for style in ("serif", "sans"):
+        for glyph, value in zip(("register", "copyright", "trademark"), "®©™"):
+            aliases[glyph + style] = value
+    for side, pieces in (("left", "⎛⎜⎝⎡⎢⎣⎧⎨⎩"), ("right", "⎞⎟⎠⎤⎥⎦⎫⎬⎭")):
+        for i, part in enumerate(("paren", "bracket", "brace")):
+            for j, pos in enumerate(("tp", "mid" if i == 2 else "ex", "bt")):
+                aliases[part + side + pos] = pieces[i * 3 + j]
+    aliases["braceex"] = "⎪"
+    return aliases.get(name, toUnicode(name))
 
 
-def face(data, symbolic):
-    font = TTFont(io.BytesIO(data))
-    glyphs = font.getGlyphSet()
-    cmap = font.getBestCmap()
-    widths, paths, names = [], [], []
-    for code in range(256):
-        # reserve one unused Latin-1 control slot for the mathematical minus.
-        point = 0x2212 if code == 128 and not symbolic else code
-        name = cmap.get(point, ".notdef")
-        names.append(name)
-        pen = SVGPathPen(glyphs, ntos=lambda x: str(round(x, 2)).removesuffix(".0"))
-        if name != ".notdef":
-            glyphs[name].draw(pen)
-        widths.append(font["hmtx"][name][0])
-        paths.append(pen.getCommands())
-    return font["head"].unitsPerEm, widths, zlib.compress("\n".join(paths).encode(), 9), names
+def table(values):
+    rows = [", ".join(map(str, values[i:i+16])) for i in range(0, 256, 16)]
+    return "[\n    " + ",\n    ".join(rows) + ",\n]"
 
 
-def build(destination):
-    CACHE.mkdir(parents=True, exist_ok=True)
-    faces = [f"Liberation{family}-{style}.ttf"
+def build(archive):
+    # a table update must use the same font release as its notices.
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
+        raise ValueError("font archive checksum mismatch")
+    latin = [f"Liberation{family}-{style}.ttf"
              for family in ("Sans", "Serif", "Mono")
              for style in ("Regular", "Bold", "Italic", "BoldItalic")]
-    faces += ["base35/URW-symbols/StandardSymbolsPS.otf", "base35/URW-symbols/D050000L.otf"]
-    rows = []
-    with archive() as package:
+    faces = latin + ["base35/URW-symbols/StandardSymbolsPS.otf", "base35/URW-symbols/D050000L.otf"]
+    rows, tables, widths, encodings = [], [], {}, []
+    with tarfile.open(archive) as package:
         def read(name):
             return package.extractfile(ARCHIVE + "/fonts/" + name).read()
 
-        if destination == "--notices":
-            notices = [f"Glyph outlines and advance widths extracted from {ARCHIVE} font assets.",
-                       "https://github.com/PSCatLabs/pscat", *faces]
-            for name in ("LICENSE", "base35/URW-symbols/LICENSE.md", "base35/URW-symbols/LICENSE.OFL"):
-                notices.append(read(name).decode())
-            (ROOT / "pscat.LICENSE").write_text("\n\n".join(notices))
-            return
+        for i, name in enumerate(faces):
+            font = TTFont(io.BytesIO(read(name)))
+            cmap = font.getBestCmap()
+            # use a spare Latin-1 control slot for the mathematical minus.
+            points = list(range(256))
+            if name in latin:
+                points[128] = 0x2212
+            names = [cmap.get(code, ".notdef") for code in points]
+            advances = tuple(font["hmtx"][key][0] for key in names)
+            if advances not in widths:
+                widths[advances] = f"WIDTHS{i}"
+                tables.append(f"const WIDTHS{i}: [u16; 256] = " + table(advances) + ";")
+            enc = 0 if name in latin else i
+            if i == enc:
+                if name.endswith("StandardSymbolsPS.otf"):
+                    points = [ord(symbol(key) or "�") for key in names]
+                elif name.endswith("D050000L.otf"):
+                    points = [ord(toUnicode(key, isZapfDingbats=True) or "�") for key in names]
+                else:
+                    points = [0xfffd if k == ".notdef" else p for k, p in zip(names, points)]
+                keys = textwrap.fill(" ".join(names), width=86, break_long_words=False)
+                encodings.append(f'const NAMES{i}: &str = "\n{keys}";')
+                encodings.append(f"const CHARS{i}: [u16; 256] = " + table(points) + ";")
+            rows.append(f'    Face {{ units: {font["head"].unitsPerEm}, widths: &{widths[advances]}, '
+                        f'names: NAMES{enc}, chars: &CHARS{enc} }},')
+        notices = [f"Advance widths and character mappings derived from {ARCHIVE} font assets.",
+                   "https://github.com/PSCatLabs/pscat", "\n".join(faces)]
+        for name in ("LICENSE", "base35/URW-symbols/LICENSE.md", "base35/URW-symbols/LICENSE.OFL"):
+            notices.append("\n".join(line.rstrip() for line in read(name).decode().splitlines()).strip())
+        (ROOT / "pscat.LICENSE").write_text("\n\n".join(notices) + "\n")
 
-        out = Path(destination)
-        for index, name in enumerate(faces):
-            units, widths, paths, names = face(read(name), name.endswith(".otf"))
-            (out / f"{index}.z").write_bytes(paths)
-            # all twelve Latin faces share the same PostScript character names.
-            encoding = index if name.endswith(".otf") else 0
-            if encoding == index:
-                (out / f"{index}.enc").write_text(" ".join(names))
-            if name.endswith("StandardSymbolsPS.otf"):
-                # the Adobe glyph list assigns some Greek names to mathematical variants.
-                greek = {"Delta": "Δ", "Omega": "Ω", "mu": "μ"}
-                symbols = [ord(greek.get(g, toUnicode(g)) or "\0") for g in names]
-                (out / "symbols.rs").write_text(str(symbols))
-            rows.append(f'Face {{ units: {units}, widths: {widths}, '
-                        f'paths: include_bytes!("{index}.z"), names: include_str!("{encoding}.enc") }},')
-        (out / "faces.rs").write_text("&[\n" + "\n".join(rows) + "\n]")
+    header = "// generated by eps/fonts.py from " + ARCHIVE + ". see pscat.LICENSE.\n"
+    faces = "pub(super) const FACES: &[Face] = &[\n" + "\n".join(rows) + "\n];"
+    (ROOT / "eps/encoding.rs").write_text(header + "\n\n".join(encodings) + "\n")
+    (ROOT / "eps/metrics.rs").write_text(header + "\n\n".join([faces, *tables]) + "\n")
 
 
 if __name__ == "__main__":
-    build(sys.argv[1])
+    build(Path(sys.argv[1]))
