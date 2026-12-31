@@ -38,6 +38,7 @@
 %!PS-Adobe-3.0 EPSF-3.0
 %%BoundingBox: 0 0 100 20
 /Helvetica 12 selectfont 0 5 moveto
+gsave 6 array currentmatrix nulldevice setmatrix (1) show grestore
 /minus glyphshow /one glyphshow (<&>) show
 /uni03B1 glyphshow /uni2264 glyphshow /uni03C0 glyphshow
 ```)

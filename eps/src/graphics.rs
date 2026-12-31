@@ -36,6 +36,9 @@ impl Vm<'_> {
                 self.restore()?;
             }
             "initgraphics" => self.drawing.reset(),
+            // gnuplot measures mixed-font strings by showing them on a null
+            // device and reading currentpoint before grestore.
+            "nulldevice" => self.drawing.state.null_device = true,
             "showpage" | "copypage" => {
                 // the EPS protocol can return only a single page.
                 if self.drawing.ended {

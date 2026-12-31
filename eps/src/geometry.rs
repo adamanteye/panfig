@@ -48,7 +48,10 @@ impl Vm<'_> {
         Ok(())
     }
     fn write_matrix(&mut self, id: usize, m: Affine) -> Result<()> {
-        self.matrix(id)?;
+        // the destination can be a fresh 6 array with null elements.
+        if self.arrays[id].len() != 6 {
+            return Err("invalid matrix destination".into());
+        }
         for (v, x) in self.arrays[id].iter_mut().zip(m.as_coeffs()) {
             *v = number(x)?;
         }

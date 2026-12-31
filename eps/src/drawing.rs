@@ -61,6 +61,7 @@ pub(super) struct State {
     pub dash: String,
     pub clips: Vec<usize>,
     pub font: Option<usize>,
+    pub null_device: bool,
 }
 impl State {
     fn new(ctm: Affine) -> Self {
@@ -75,6 +76,7 @@ impl State {
             dash: String::new(),
             clips: vec![],
             font: None,
+            null_device: false,
         }
     }
     pub fn rgb(&self) -> String {
@@ -136,7 +138,7 @@ impl Drawing {
     }
     pub fn emit(&mut self, body: &str) -> Result<()> {
         // stringwidth can run arbitrary glyph procedures without marking the page.
-        if self.measuring {
+        if self.measuring || self.state.null_device {
             return Ok(());
         }
         // a second page can start with a mark even if it lacks a final showpage.
@@ -162,7 +164,7 @@ impl Drawing {
     pub fn paint(&mut self, op: &str) -> Result<()> {
         let s = &mut self.state;
         let clip = matches!(op, "clip" | "eoclip");
-        if self.measuring {
+        if self.measuring || s.null_device {
             if !clip {
                 s.path = Path::default();
             }
