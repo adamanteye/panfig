@@ -30,7 +30,7 @@ relative to the figure. Give linked images their file extensions (for example,
 `hydrogen.pgf` and its four PNGs into an `examples/` directory in your project.
 The [complete example](examples/hydrogen.typ) uses these same files.
 
-```typst
+```typst no-run
 #import "@preview/panfig:0.2.0": panfig
 #let panfig = panfig.with(resolve: p => path(p))
 

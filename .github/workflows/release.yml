@@ -2,13 +2,17 @@ name: Package for Typst Universe
 on:
   release:
     types: [published]
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
 permissions:
   contents: write
 jobs:
   package:
+    # new tags wait for publication. moving an existing tag refreshes its archive.
+    if: github.event_name == 'release' || (!github.event.created && !github.event.deleted)
     runs-on: ubuntu-26.04
     env:
-      TAG: ${{ github.event.release.tag_name }}
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v6
       - name: Check release tag
@@ -25,4 +29,7 @@ jobs:
       - name: Attach the package to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" target/package.tar.gz --clobber
+        run: |
+          # a slower build must not overwrite the archive after another tag update.
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          gh release upload "$TAG" target/package.tar.gz --clobber
